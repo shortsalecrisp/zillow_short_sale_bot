@@ -18,7 +18,7 @@ import { getElevenLabsCallContextByConversationId } from "./elevenLabsCallContex
 import { buildVoicePerformanceLog } from "./elevenLabsPerformanceLog";
 import { hasClearLiveTransferConsent, isMisfiredLiveTransferRequest } from "./elevenLabsTransferConsent";
 import { looksLikeCallEndingRequest, looksLikeDoNotCall } from "./elevenLabsDoNotCall";
-import { hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isRecordingOrScreeningArtifact } from "./elevenLabsRecordingState";
+import { hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedPersonalVoicemailGreeting, isRecordingOrScreeningArtifact } from "./elevenLabsRecordingState";
 import { requestInfoEmailApproval } from "./requestInfoEmailApproval";
 import { postSheetUpdate, requestVoiceQueueRefill } from "./sheetUpdateClient";
 import { updateVoiceLeadRow } from "./updateVoiceLeadRow";
@@ -984,6 +984,7 @@ function liveContactMessages(conversation: ElevenLabsConversation): string[] {
   return userMessages(conversation).filter((message) =>
     hasMeaningfulSpokenContent(message) &&
     !isRecordedNoVoicemailGreeting(message) &&
+    !isCompletedPersonalVoicemailGreeting(message) &&
     !/^\s*\[?(?:inaudible|unintelligible|silence|noise)\]?\s*$/i.test(message) &&
     !/\b(?:please leave (?:me |us )?(?:a |your )?message|after the (?:tone|beep)|at the beep|your call has been forwarded|mailbox is full)\b/i.test(message),
   );
@@ -1416,7 +1417,7 @@ export function shouldTreatAsWrongListingContact(conversation: ElevenLabsConvers
 
 export function shouldTreatAsVoicemail(conversation: ElevenLabsConversation): boolean {
   if (hasTerminalVoicemailManagementMenu(conversation.transcript ?? [])) return true;
-  if (userMessages(conversation).some(isRecordedNoVoicemailGreeting)) {
+  if (userMessages(conversation).some(message => isRecordedNoVoicemailGreeting(message) || isCompletedPersonalVoicemailGreeting(message))) {
     // A later genuine human supersedes the recording, but never erase an actual delivered message.
     if (!isRecordingOrScreeningArtifact(conversation.transcript ?? []) && !usedVoicemailDetectionTool(conversation)) return false;
     return true;
@@ -1939,6 +1940,7 @@ export function hasLiveHumanGatekeeperEvidence(
   conversation: ElevenLabsConversation,
   expectedFirstName = "",
 ): boolean {
+  if (isRecordingOrScreeningArtifact(conversation.transcript ?? [])) return false;
   if (confirmedListingWithExplicitServiceDecline(conversation)) return false;
   if (hasTargetIdentityAfterAutomatedScreening(conversation, expectedFirstName)) return false;
   const transcript = conversation.transcript ?? [];

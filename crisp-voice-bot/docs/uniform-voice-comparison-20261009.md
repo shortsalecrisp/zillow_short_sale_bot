@@ -1,8 +1,73 @@
 # Uniform Conversion Comparison
 
-Current production script revision is r29. The owner ended the 50/50 experiment on November 25
+Current production script revision is r31. The owner ended the 50/50 experiment on November 25
 and selected v4 Turbo for all new conversations. This is an owner decision, not a proven
 statistical winner. Earlier releases and the closed comparison remain historical and are never pooled.
+
+## November 29: Approved Mailbox Dispatch Repair R31
+
+Yoni approved all three flagged repairs: the exact null `escalate` response-default
+reconciliation, Lance row7183's recorded-mailbox classification and stall, and the seven
+attempt-two native-voicemail exits. No calls, test calls, messages or post-call replay were used.
+
+The guarded paired publisher independently read both final branches and native 0/100 allocation
+at `2026-11-29T14:29:29.708Z` (9:29:29.708 AM America/New_York). Exclude that transition second.
+This is production release `maya_v4_production_20261129_r31`, policy
+`maya-v4-production-20261129-r31`; the November 25 model-adoption boundary is unchanged.
+
+- Flash remains **0%**, `agtvrsn_6801m8kv90r0fw6tc0vyjznzb0zv`, `eleven_flash_v2`.
+- V4 remains **100%**, `agtvrsn_7101m8kvc06neqh8xy7tgba3xmp6`, `eleven_v4_turbo`.
+- Root remains the unchanged r30 6,411-word policy, SHA-256
+  `222f50cff8886fe5d42c456db7432b161c6aef525244e3ccd6006e83c1293ff9`.
+- Shared normalized body: `4a2a1bc53168a18330ce39bd3864f257d82e61a084f27fa6db748a2ac7c5fdab`.
+- Workflow: `c610e981f333f9d858495b2c7ebef49bce9f775370913339a63e0536eee377e9`.
+- Reviewed plan, paired receipt and independent four-GET readback:
+  `/Users/yonikutler/.codex/visualizations/2026/06/09/019ead1e-4b97-77d2-876e-58c9335a9df7/voice-mailbox-repair-20261129/paired-r31-final/`.
+
+Native voicemail is disabled at the root and is available only in the dedicated
+`first_attempt_voicemail` node. Its sole incoming edge is the deterministic numeric/string
+attempt-one check in `recorded_mailbox_dispatch`. Attempt two takes the existing silent end;
+unknown attempts return to silent waiting without delivery. Completed first-person broker
+mailbox invitations route before skip_turn instead of being treated as live gatekeepers.
+The existing live contact/ending guards and no-message exit remain first. Later genuine
+live questions, corrections, callbacks, information preferences, opt-outs, cancellation,
+takeover and pending questions take priority; incomplete recordings and active hold do not exit.
+The new edge conditions explicitly pin the provider's `exit_slot: {type: "any"}` shape;
+no workflow-wide normalization exception was added. Transfer tools, webhook bindings,
+waiting audio, voices, models, LLM/turn settings, allocation and protected fields are unchanged.
+
+The publisher stopped on a rejected duplicate reverse-edge schema and then on the inactive
+branch's explicit edge-slot readback. Both were read back before any further action. The
+inactive branch was not patched again: its exact version and body were pinned for the
+guarded resume, and the active branch was updated only after a new matching dry-run.
+
+The validator removes only an OWN strictly-null `escalate` at the root
+`conversation_config.agent.prompt.built_in_tools` non-array object. Absence stays absent;
+configured/non-null, nested and malformed values remain visible. This reproduces the original
+r30 digest without a boundary reset. Canonical verification remains exactly three GETs plus
+the separate shared-audio GET. All inherited narrow normalizers remain unchanged.
+
+All 51 held finals were freshly reverified: r29 **25**, r30 **26**, with exact final
+branch/version, current phone/attempt, owning metric, duplicate and listing-local window proof.
+These are genuine-call counts, not true-live or conversion counts. Lance's exact J/AH/AP
+classification was corrected to voicemail reached, message not confirmed; his lead code,
+cadence, attempts, callbacks and preferences were not changed. No recorded callback promise
+creates consent. Earlier checkpoints and the closed A/B remain separate.
+
+Organic r31 ending behavior and acoustic silence have not yet been validated. Monitor the
+next real first-attempt mailbox and second-attempt mailbox/terminal screener, plus later live
+interruptions and the inherited repeated-number guard. Configuration, tests and readback do
+not prove audible silence, message delivery, organic transfer success or conversion.
+
+## November 27: Historical R30 Production Phase
+
+R30 ran from `2026-11-27T18:20:45.246Z` to the r31 boundary above, with v4
+`agtvrsn_6701m8f3t0dwffv95mh3hxvv474d` at 100% and Flash
+`agtvrsn_5601m8f3sxpbf8k9kqe0dvgbz53z` at 0%. Original shared body
+`eccb0f1249860016420bb3af195c93984021291b8f665f70588c20edcead0815`;
+workflow `49026a1f9f84d9feac502538f62d8eec27aa9f37afc44d960936adbf56475478`.
+The approved number-confirmation-loop guard remains in both r31 branches unchanged.
+Keep r30's receipts and reported seven attempt-two native exits historical, never relabel them r31.
 
 ## November 26: Approved V4 Production Repair R29
 

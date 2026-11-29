@@ -1,6 +1,6 @@
 import type { CallMetadata } from "../types";
 import { isOrganizationServiceGreeting, matchesReviewedFirstName } from "./elevenLabsContactIdentity";
-import { isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isRepeatedPhoneMenuFragment } from "./elevenLabsRecordingState";
+import { isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedPersonalVoicemailGreeting, isRepeatedPhoneMenuFragment } from "./elevenLabsRecordingState";
 import {
   hasCallbackOrLaterSignal,
   hasClearLiveTransferConsent,
@@ -130,7 +130,7 @@ type AutomatedContact = "voicemail" | "screening" | "ivr";
 function automatedContactType(message: string): AutomatedContact | null {
   const text = normalizeText(message);
   if (isClippedScreeningInstruction(message)) return "screening";
-  if (isRecordedNoVoicemailGreeting(message)) return "voicemail";
+  if (isRecordedNoVoicemailGreeting(message) || isCompletedPersonalVoicemailGreeting(message)) return "voicemail";
   if (/\b(?:call assist|google (?:call )?screening|automated (?:call )?screener)\b/.test(text)) return "screening";
   if (/\b(?:press|dial) (?:one|two|three|four|five|six|seven|eight|nine|zero|[0-9])\b/.test(text) ||
       /\bif you know (?:your )?party'?s extension\b/.test(text)) return "ivr";
@@ -482,7 +482,7 @@ export function buildVoicePerformanceLog(input: BuildVoicePerformanceLogInput): 
   // Wording belongs to the policy family, not a revision allowlist. Provider/cohort admission stays exact.
   const policy = input.metadata.declaredConversationPolicyVersion ?? "";
   const usesServiceFirstOpening = policy === "maya-service-first-recovery-20261003" ||
-    /^maya-uniform-lead-conversion-\d{8}(?:-r[1-9]\d*)?$/.test(policy) || policy === "maya-v4-production-20261126-r29" || policy === "maya-v4-production-20261127-r30";
+    /^maya-uniform-lead-conversion-\d{8}(?:-r[1-9]\d*)?$/.test(policy) || /^maya-v4-production-\d{8}-r[1-9]\d*$/.test(policy);
   const usesListingAgentOpening = input.metadata.initialOpeningPolicy === "listen_first_listing_agent_v2";
   const reasonMessageIndex = firstAssistantMessageIndexMatching(
     liveSpeechTranscript,

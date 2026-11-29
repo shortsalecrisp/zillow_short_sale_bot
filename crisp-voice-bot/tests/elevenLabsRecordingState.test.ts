@@ -1,9 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isAutomatedMessageTakerConversation, isRecordedNoVoicemailGreeting, isRecordingOrScreeningArtifact, isRepeatedPhoneMenuFragment } from "../src/lib/elevenLabsRecordingState";
+import { isAutomatedMessageTakerConversation, isRecordedNoVoicemailGreeting, isCompletedPersonalVoicemailGreeting, isRecordingOrScreeningArtifact, isRepeatedPhoneMenuFragment } from "../src/lib/elevenLabsRecordingState";
 
 const menu = "Thank you for calling Synthetic Realty. For buying or selling, press one. For property management, press two.";
 const noMessage = "Hola. Thank you for calling Jana. I am so sorry I'm not able to take your call, but please send me a text. Please do not leave me a voicemail as I hardly ever listen to those. Have a great day.";
+
+test("completed personal broker voicemail is not a human gatekeeper or callback consent", () => {
+  const message = "This is Lee Synthetic, associate broker with Synthetic Realty. Thank you so much for your call today. Please feel free to leave a message, send me a text, and your phone number, and I'll certainly give you a call back as soon as possible. You have a great day. Bye-bye.";
+  assert.equal(isCompletedPersonalVoicemailGreeting(message), true);
+  const transcript = [{role: "user", message: "..."}, {role: "user", message}];
+  assert.equal(isRecordingOrScreeningArtifact(transcript), true);
+  for (const live of ["I'm here. What is this about?", "Can you call me tomorrow?", "Please stop calling.",
+    "I'm the assistant. Which property is this?", "Please email me instead."]) {
+    assert.equal(isRecordingOrScreeningArtifact([...transcript, {role: "user", message: live}]), false);
+  }
+  for (const live of ["This is Lee. Please leave a message with my assistant and I'll call you back. What property is it?",
+    "My voicemail says this is Lee, leave a message and I'll call you back. Thanks.",
+    "This is Lee. Please leave a message with my assistant and I'll call you back. Thanks.",
+    "This is Lee. Sorry I missed your call--what is this about?", "This is Lee. Can you call me back?",
+    "This is Lee. Please leave a message"]) assert.equal(isCompletedPersonalVoicemailGreeting(live), false);
+});
 
 test("an explicit recorded no-message instruction is not live contact intent", () => {
   assert.equal(isRecordedNoVoicemailGreeting(noMessage), true);

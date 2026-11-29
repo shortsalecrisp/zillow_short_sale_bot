@@ -22,6 +22,23 @@ function newShape(agent) {
 const expected = { ...R8_COMPARISON, sharedHash: digest(comparisonBody(fixture())), workflowHash: digest(fixture().workflow) };
 const allocation = () => ({ meta: { total: 2 }, results: R8_COMPARISON.arms.map(arm => ({ id: arm.branchId, is_archived: false, current_live_percentage: 50 })) });
 
+test('only the own null built-in escalate response default is reconciled', () => {
+  const fresh = fixture(); fresh.conversation_config.agent.prompt.built_in_tools.escalate = null;
+  const before = JSON.stringify(fresh);
+  assert.deepEqual(comparisonBody(fresh), comparisonBody(fixture()));
+  assert.equal(JSON.stringify(fresh), before);
+  for (const value of [false, true, 0, '', 'null', [], {}, { enabled: false }]) {
+    const changed = fixture(); changed.conversation_config.agent.prompt.built_in_tools.escalate = value;
+    assert.notEqual(digest(comparisonBody(changed)), expected.sharedHash);
+  }
+  const nested = fixture(); nested.conversation_config.agent.prompt.escalate = null;
+  assert.notEqual(digest(comparisonBody(nested)), expected.sharedHash);
+  for (const value of [null, false, [], 'malformed']) {
+    const malformed = fixture(); malformed.conversation_config.agent.prompt.built_in_tools = value;
+    assert.deepEqual(comparisonBody(malformed).conversation_config.agent.prompt.built_in_tools, value);
+  }
+});
+
 test('approved provider defaults are scoped to their exact fields and values', () => {
   const settings = {widget:{layout:'default',text_contents:{resume_call:null, end_chat:'Configured', unrelated:null}}};
   assert.deepEqual(validator.comparisonPlatformSettings(settings),

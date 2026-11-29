@@ -72,6 +72,16 @@ export function isRecordedNoVoicemailGreeting(message: string): boolean {
   return refusal && greeting && unavailable && !liveOrQuoted;
 }
 
+export function isCompletedPersonalVoicemailGreeting(message: string): boolean {
+  const text = normalizeText(message);
+  if (text.includes("?") || /\b(?:my (?:greeting|recording|voicemail) (?:says|said)|i(?:'m| am) (?:here|on the line)|what(?:'s| is) this about|who is this|how (?:can|may) i help|can you hear me)\b/.test(text)) return false;
+  return /^(?:(?:hi|hello)[.!?, ]+)?(?:this is|you(?:'ve| have) reached)\b/.test(text) &&
+    /\b(?:thank (?:you|you so much)|thanks)\b.{0,30}\b(?:for calling|for your call)\b|\b(?:sorry i missed your call|unable to (?:answer|take)|can't (?:answer|take)|away from (?:my |the )?phone)\b/.test(text) &&
+    /\b(?:please (?:feel free to )?)?leave (?:me |us )?(?:a |your )?(?:message|name|number)\b/.test(text) &&
+    /\b(?:call (?:you )?back|give you a call back|return your call|get back to you)\b/.test(text) &&
+    /\b(?:thank you|thanks|have a (?:good|great|nice) day|bye(?:-bye)?|goodbye)\b/.test(text);
+}
+
 // A clipped screening instruction is automation evidence, not evidence that
 // its greeting finished or that a live person hung up.
 export function isClippedScreeningInstruction(message: string): boolean {
@@ -82,7 +92,7 @@ function isAutomatedMessage(message: string): boolean {
   const text = normalizeText(message);
 
   return (
-    isRecordedNoVoicemailGreeting(message) || isClippedScreeningInstruction(message) ||
+    isRecordedNoVoicemailGreeting(message) || isCompletedPersonalVoicemailGreeting(message) || isClippedScreeningInstruction(message) ||
     /\b(?:automated (?:system|attendant)|recording|pre-?recorded|call screening|screening service|phone tree|ivr|virtual assistant)\b/.test(
       text,
     ) ||

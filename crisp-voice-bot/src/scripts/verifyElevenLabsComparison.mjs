@@ -31,16 +31,29 @@ export const R28_COMPARISON = {
 };
 
 // Retain the existing export name for callers of the current production verifier.
-export const R8_COMPARISON = {
+export const R30_PRODUCTION = {
   ...R28_COMPARISON,
   cohort: 'maya_v4_production_20261127_r30',
   startedAt: '2026-11-27T18:20:45.246Z',
-  endedAt: null,
+  endedAt: '2026-11-29T14:29:29.708Z',
   sharedHash: 'eccb0f1249860016420bb3af195c93984021291b8f665f70588c20edcead0815',
   workflowHash: '49026a1f9f84d9feac502538f62d8eec27aa9f37afc44d960936adbf56475478',
   arms: [
     { ...R28_COMPARISON.arms[0], versionId: 'agtvrsn_5601m8f3sxpbf8k9kqe0dvgbz53z' },
     { ...R28_COMPARISON.arms[1], versionId: 'agtvrsn_6701m8f3t0dwffv95mh3hxvv474d' },
+  ],
+};
+
+export const R8_COMPARISON = {
+  ...R30_PRODUCTION,
+  cohort: 'maya_v4_production_20261129_r31',
+  startedAt: '2026-11-29T14:29:29.708Z',
+  endedAt: null,
+  sharedHash: '4a2a1bc53168a18330ce39bd3864f257d82e61a084f27fa6db748a2ac7c5fdab',
+  workflowHash: 'c610e981f333f9d858495b2c7ebef49bce9f775370913339a63e0536eee377e9',
+  arms: [
+    { ...R30_PRODUCTION.arms[0], versionId: 'agtvrsn_6801m8kv90r0fw6tc0vyjznzb0zv' },
+    { ...R30_PRODUCTION.arms[1], versionId: 'agtvrsn_7101m8kvc06neqh8xy7tgba3xmp6' },
   ],
 };
 
@@ -150,6 +163,10 @@ export function comparisonBody(agent) {
   delete tts.model_id;
   delete config.prompt.tools;
   const builtInTools = config.prompt.built_in_tools;
+  // Approved disabled GET-only default; configured or malformed values remain visible.
+  if (isObject(builtInTools) && Object.hasOwn(builtInTools, 'escalate') && builtInTools.escalate === null) {
+    delete builtInTools.escalate;
+  }
   // The approved r8 baseline includes the provider's disabled identity-tool default.
   if (builtInTools && typeof builtInTools === 'object' && !Array.isArray(builtInTools)
       && !Object.hasOwn(builtInTools, 'identity_challenge')) {

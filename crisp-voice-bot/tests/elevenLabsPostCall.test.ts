@@ -22,6 +22,18 @@ process.env.ALERT_EMAIL_TO = "";
 
 const originalAdapter = axios.defaults.adapter;
 
+test('completed broker mailbox never becomes a gatekeeper, delivery proof or callback request', async () => {
+  const api = await import('../src/lib/elevenLabsPostCall');
+  const greeting = "This is Lee Synthetic, associate broker with Synthetic Realty. Thank you so much for your call today. Please feel free to leave a message, send me a text, and your phone number, and I'll certainly give you a call back as soon as possible. You have a great day. Bye-bye.";
+  const c = {status:'done',has_user_audio:true,transcript:[{role:'user',message:'...'},{role:'agent',message:'Sorry, could you ...'},{role:'user',message:greeting}]};
+  assert.equal(api.getAuthoritativeTerminalCallResult(c,1,{firstName:'Lee'}),'voicemail_reached');
+  assert.equal(api.getAuthoritativeTerminalCallResult(c,2,{firstName:'Lee'}),'voicemail_reached_final_attempt');
+  assert.equal(api.getExplicitCallbackConsent(c),undefined);
+  assert.equal(api.hasLiveHumanGatekeeperEvidence(c),false);
+  const live={...c,transcript:[...c.transcript,{role:'user',message:"I'm Lee. Please call me tomorrow at ten."}]};
+  assert.equal(api.shouldTreatAsVoicemail(live),false);assert.ok(api.getExplicitCallbackConsent(live));
+});
+
 test("final screen, accepted admin message and lender-side decline outrank generic outcomes", async () => {
   const api = await import("../src/lib/elevenLabsPostCall");
   const classify = (items: string[], firstName: string, attempt = 1) => api.getAuthoritativeTerminalCallResult({

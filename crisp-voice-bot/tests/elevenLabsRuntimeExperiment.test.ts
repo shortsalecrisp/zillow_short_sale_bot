@@ -126,3 +126,18 @@ test("r30 keeps r29 receipts and excludes the second of its verified boundary", 
   input.startTimeUnixSecs += 1;
   assert.equal(v4ProductionReceiptRelease(input)?.releaseId, current.releaseId);
 });
+
+test("r31 preserves all historical phases and excludes its boundary second", () => {
+  const releases=ELEVENLABS_V4_PRODUCTION_RELEASES;
+  assert.equal(releases.length,4);
+  assert.equal(releases[1].releaseEndedAt,'2026-11-27T18:20:45.246Z');
+  assert.equal(releases[2].releaseStartedAt,'2026-11-27T18:20:45.246Z');
+  const previous=releases[2],current=releases[3];
+  const input={finalReceiptMatched:true,testMode:false,durationSecs:20,branchId:ELEVENLABS_V4_PRODUCTION.branchId,
+    versionId:previous.versionId,startTimeUnixSecs:Math.floor(Date.parse(current.releaseStartedAt)/1000)-1};
+  assert.equal(v4ProductionReceiptRelease(input)?.releaseId,previous.releaseId);
+  input.startTimeUnixSecs+=1;assert.equal(v4ProductionReceiptRelease(input),null);
+  input.versionId=current.versionId;assert.equal(v4ProductionReceiptRelease(input),null);
+  input.startTimeUnixSecs+=1;assert.equal(v4ProductionReceiptRelease(input)?.releaseId,current.releaseId);
+  assert.equal(uniformComparisonArm(input),null);
+});
