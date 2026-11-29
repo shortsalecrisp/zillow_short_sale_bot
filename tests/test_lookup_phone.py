@@ -2440,3 +2440,68 @@ def test_search_high_conf_direct_mobile_can_override_rapid_fallback(monkeypatch)
 
     assert result["number"] == search_number
     assert result["source"].startswith("payload_contact")
+
+
+DISCLAIMERS = (
+    "NOT A BANK APPROVED PRICE",
+    "Listing price is not an approved short-sale price.",
+    "The list price is not a bank-approved price.",
+    "The list price is not an approved short sale price.",
+)
+
+
+@pytest.mark.parametrize("disclaimer", DISCLAIMERS)
+@pytest.mark.parametrize("pilot_origin", [False, True])
+def test_main_filter_masks_only_negated_approval(disclaimer, pilot_origin):
+    text = f"Short sale subject to lender approval. {disclaimer}"
+    normalized = bot_min._short_sale_text_from_payload(text)
+    assert bot_min.is_short_sale(text)
+    assert bot_min._short_sale_exclusion_reason(normalized, pilot_origin=pilot_origin) is None
+
+
+@pytest.mark.parametrize("pilot_origin", [False, True])
+@pytest.mark.parametrize("extra, reason", (
+    ("Revised bank approved price $275,000.", "approved"),
+    ("This is an approved short sale.", "existing_rule"),
+    ("This is not a short sale.", "existing_rule"),
+    ("A negotiator is already assigned.", "negotiator"),
+    ("The attorney is handling approval.", "attorney"),
+))
+def test_separate_exclusions_survive(extra, reason, pilot_origin):
+    text = f"Short sale subject to lender approval. NOT A BANK APPROVED PRICE. {extra}"
+    assert bot_min._short_sale_exclusion_reason(
+        bot_min._short_sale_text_from_payload(text), pilot_origin=pilot_origin
+    ) == reason
+
+
+@pytest.mark.parametrize("pilot_origin, expected", (
+    (False, "skipped_stale_listing"),
+    (True, "verifier_held"),
+))
+def test_real_intake_reaches_normal_downstream_gates(monkeypatch, pilot_origin, expected):
+    def unexpected_external_work(*args, **kwargs):
+        pytest.fail("qualification fixture must not write or enrich contacts")
+
+    monkeypatch.setattr(bot_min, "load_seen_contacts", lambda: (set(), set()))
+    monkeypatch.setattr(bot_min, "is_active_listing", lambda _: pilot_origin)
+    monkeypatch.setattr(bot_min, "append_row", unexpected_external_work)
+    monkeypatch.setattr(bot_min, "lookup_phone", unexpected_external_work)
+    monkeypatch.setattr(bot_min, "lookup_email", unexpected_external_work)
+    source = "free-source-pilot:idx_broker_remarks" if pilot_origin else "main"
+    row = {
+        "zpid": "fixture-unapproved-price",
+        "street": "100 Example Drive",
+        "city": "Orlando",
+        "state": "FL",
+        "zip": "32808",
+        "source": source,
+        "search_source": source,
+        "description": "Short sale subject to lender approval. NOT A BANK APPROVED PRICE.",
+    }
+    assert bot_min.process_rows([row], skip_dedupe=True, return_outcomes=True) == {
+        "fixture-unapproved-price": expected,
+    }
+
+
+def test_negative_price_phrase_is_not_positive_short_sale_evidence():
+    assert not bot_min.is_short_sale("Listing price is not an approved short sale price.")
