@@ -32,6 +32,7 @@ ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
+from short_sale_approval import mask_negated_approved_price  # noqa: E402
 from sheet_safety import (  # noqa: E402
     safe_source_reference,
     sanitize_external_links_for_sheet,
@@ -798,7 +799,7 @@ COMPOUND_SHORT_SALE_NEGATIVE_RE = re.compile(
     re.IGNORECASE,
 )
 
-DISQUALIFY_PATTERNS = [
+APPROVAL_DISQUALIFY_PATTERNS = [
     re.compile(r"\bss\s+approved\b", re.IGNORECASE),
     re.compile(r"\bapproved\s+short\s+sale\b", re.IGNORECASE),
     re.compile(r"\bshort\s+sale\s+approved\b", re.IGNORECASE),
@@ -825,6 +826,9 @@ DISQUALIFY_PATTERNS = [
         r"\b(?:already\s+approved|lender\s+approved)\b.{0,80}\bshort\s+sale\b",
         re.IGNORECASE,
     ),
+]
+
+DISQUALIFY_PATTERNS = [
     re.compile(
         r"\b(?:loss\s+mitigation|short\s+sale|negotiator|negotiation|processing|processor|"
         r"attorney|specialist|representation)\s+fee\b",
@@ -1345,11 +1349,16 @@ def listing_status_failure_reason(status: str) -> str:
     return "missing_current_listing_status"
 
 
+def _matching_disqualifiers(patterns: Iterable[re.Pattern[str]], text: str) -> list[str]:
+    return [match.group(0).strip() for pattern in patterns if (match := pattern.search(text))]
+
+
 def qualification_for_text(text: str) -> Qualification:
     text = html.unescape(text or "")
     compact = normalize_space(text)
-    verified_match = verified_short_sale_match(compact)
-    disqualified = []
+    classification_text = mask_negated_approved_price(compact)
+    verified_match = verified_short_sale_match(classification_text)
+    disqualified = _matching_disqualifiers(APPROVAL_DISQUALIFY_PATTERNS, classification_text)
     # An explicit statement in the listing agent's remarks is authoritative.
     # Structured fields are often left at their default value, so a conflicting
     # "No"/false field cannot overrule those remarks. Business disqualifiers
@@ -1359,12 +1368,9 @@ def qualification_for_text(text: str) -> Qualification:
         disqualify_patterns = (
             list(STRUCTURED_SHORT_SALE_NEGATIVE_PATTERNS) + disqualify_patterns
         )
-    for pattern in disqualify_patterns:
-        match = pattern.search(compact)
-        if match:
-            disqualified.append(match.group(0))
+    disqualified.extend(_matching_disqualifiers(disqualify_patterns, compact))
 
-    short_sale_match = SHORT_SALE_LISTING_RE.search(compact)
+    short_sale_match = SHORT_SALE_LISTING_RE.search(classification_text)
     listing_status, listing_status_evidence = current_listing_status(compact)
 
     if not short_sale_match:
@@ -1427,7 +1433,8 @@ def qualification_for_candidate(candidate: Candidate) -> Qualification:
         return Qualification("rejected", "listing_evidence_not_bound", "", "", "")
 
     navigation_match = SITE_CHROME_SHORT_SALE_NAVIGATION_RE.search(description)
-    description_without_navigation = SITE_CHROME_SHORT_SALE_NAVIGATION_RE.sub(" ", description)
+    classification_text = mask_negated_approved_price(description)
+    description_without_navigation = SITE_CHROME_SHORT_SALE_NAVIGATION_RE.sub(" ", classification_text)
     if navigation_match and not SHORT_SALE_LISTING_RE.search(description_without_navigation):
         return Qualification(
             "rejected",
@@ -1437,7 +1444,7 @@ def qualification_for_candidate(candidate: Candidate) -> Qualification:
             "site_chrome_short_sale_navigation_only",
         )
 
-    short_sale_match = SHORT_SALE_LISTING_RE.search(description)
+    short_sale_match = SHORT_SALE_LISTING_RE.search(classification_text)
     if not short_sale_match:
         return Qualification("rejected", "missing_listing_text_short_sale", "", "", "")
     negation_match = SHORT_SALE_NEGATION_RE.search(description)
@@ -1449,11 +1456,8 @@ def qualification_for_candidate(candidate: Candidate) -> Qualification:
             excerpt_around(description, short_sale_match.start(), short_sale_match.end()),
             negation_match.group(0),
         )
-    disqualified = []
-    for pattern in DISQUALIFY_PATTERNS:
-        match = pattern.search(description)
-        if match:
-            disqualified.append(match.group(0))
+    disqualified = _matching_disqualifiers(APPROVAL_DISQUALIFY_PATTERNS, classification_text)
+    disqualified.extend(_matching_disqualifiers(DISQUALIFY_PATTERNS, description))
     if disqualified:
         return Qualification(
             "rejected",
