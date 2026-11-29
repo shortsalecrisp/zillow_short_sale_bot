@@ -7079,6 +7079,22 @@ def _sms_is_reinforcing_decline_after_closeout(value: Any, row_obj: Dict[str, st
         or _sms_is_future_negotiation_interest(text)
     ):
         return False
+    last_outbound = str(row_obj.get("last_outbound_text") or "")
+    if (
+        str(row_obj.get("call_booking_status") or "").lower() == "closed_no_interest"
+        and re.fullmatch(
+            r"(?:(?:i|we)(?:['’]m)? (?:most )?(?:definitely|certainly|absolutely) will"
+            r"|(?:i|we)['’]ll (?:most )?(?:definitely|certainly|absolutely))[.! ]*",
+            text,
+        )
+        and last_outbound
+        and any(
+            isinstance(entry, dict) and entry.get("role") == "assistant"
+            and entry.get("text") == last_outbound and entry.get("receipt_id")
+            for entry in _sms_history_array(row_obj.get("history_json"))
+        )
+    ):
+        return True
     return bool(
         _sms_has_existing_coverage(text)
         or _sms_has_decline_or_not_short_sale_clause(text)

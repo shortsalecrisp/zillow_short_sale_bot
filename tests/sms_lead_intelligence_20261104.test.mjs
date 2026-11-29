@@ -24,6 +24,17 @@ test('real existing-help coverage still uses the approved backup closeout', () =
   assert.equal(result.lead_status, 'H');
 });
 
+test('delivered closeout suppresses Linda-style affirmations without blocking a fresh question', () => {
+  const harness = smsHarness();
+  assert.equal(harness.incoming('I already have a negotiator handling this file.').should_reply, true);
+  for (const message of ["I'm most definitely will", 'I most definitely will']) {
+    assert.equal(harness.incoming(message).should_reply, false, message);
+    assert.equal(harness.state.mailshake_status, 'H');
+  }
+  assert.equal(harness.effects.length, 0);
+  assert.equal(harness.incoming('I most definitely will. Can you send me your website?').should_reply, true);
+});
+
 test('explicit voice-message requests suppress the bot and create one human handoff without a call', () => {
   const message = "I already have help. But I'm happy to talk about your services. Can you send me a voice text and let me know how you get paid on the buy side please.";
   const h = smsHarness();

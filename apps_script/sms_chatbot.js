@@ -4309,6 +4309,11 @@ function isReinforcingDeclineAfterCloseout_(text, rowObj) {
       isPhoneCallInterestSignal_(t) || isClientConsultationInterestSignal_(t) ||
       isDirectHelpRequestSignal_(t) || isSchedulingSignal_(t) ||
       isFutureBuyerRecontactSignal_(t) || isFutureNegotiationInterestSignal_(t)) return false;
+  const lastOutbound = String(rowObj[HEADERS.last_outbound_text] || "");
+  if (String(rowObj[HEADERS.call_booking_status] || "").toLowerCase() === "closed_no_interest" &&
+      /^(?:(?:i|we)(?:['’]m)? (?:most )?(?:definitely|certainly|absolutely) will|(?:i|we)['’]ll (?:most )?(?:definitely|certainly|absolutely))[.! ]*$/.test(t) &&
+      lastOutbound && getHistoryArray_(rowObj[HEADERS.history_json]).some(entry =>
+        entry && entry.role === "assistant" && entry.text === lastOutbound && entry.receipt_id)) return true;
   return isAlreadyHandledSignal_(t) || isClearNoSignal_(t) ||
     /\b(?:i|we)(?:['’]?ll| will)?\s*(?:certainly|definitely)?\s*keep (?:you|u) posted\b/.test(t) ||
     (/\b(?:i|we)(?:['’]?ll| will)?\s*(?:keep|save|hold onto|hang onto)\s+(?:your|the|this)\s+(?:number|contact|info|information|details)\b/.test(t) &&
