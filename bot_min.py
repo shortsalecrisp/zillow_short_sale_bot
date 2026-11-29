@@ -40,6 +40,7 @@ from lightweight_extract import extract_lightweight_snapshot
 from sheet_safety import sanitize_external_links_for_sheet
 from listing_address import extract_address_fields, parse_full_address, missing_address_fields
 from lead_source_exclusions import auction_com_listing_excluded, is_auction_com_identity
+from short_sale_approval import mask_negated_approved_price
 try:
     import dns.resolver  # type: ignore
 except ImportError:  # pragma: no cover - optional dependency
@@ -1604,7 +1605,8 @@ def decode_cfemail(data: str) -> str:
     return "".join(chars)
 
 def is_short_sale(text: str) -> bool:
-    return SHORT_RE.search(text) and not BAD_RE.search(text)
+    classification_text = mask_negated_approved_price(text)
+    return SHORT_RE.search(classification_text) and not BAD_RE.search(classification_text)
 
 
 def _normalize_listing_text(text: str) -> str:
@@ -1738,10 +1740,11 @@ def _short_sale_text_from_payload(listing_text: str) -> str:
 def _short_sale_exclusion_reason(text: str, *, pilot_origin: bool = False) -> Optional[str]:
     if not text:
         return None
-    if BAD_RE.search(text):
+    classification_text = mask_negated_approved_price(text)
+    if BAD_RE.search(classification_text):
         return "existing_rule"
     approved_re = PILOT_APPROVED_SHORT_SALE_RE if pilot_origin else APPROVED_RE
-    if approved_re.search(text):
+    if approved_re.search(classification_text):
         return "approved"
     if NEGOTIATOR_RE.search(text):
         return "negotiator"
