@@ -1,6 +1,6 @@
 import type { CallMetadata } from "../types";
 import { isOrganizationServiceGreeting, matchesReviewedFirstName } from "./elevenLabsContactIdentity";
-import { isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedPersonalVoicemailGreeting, isRepeatedPhoneMenuFragment } from "./elevenLabsRecordingState";
+import { isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedPersonalVoicemailGreeting, isRepeatedPhoneMenuFragment, isScreeningNameEcho } from "./elevenLabsRecordingState";
 import {
   hasCallbackOrLaterSignal,
   hasClearLiveTransferConsent,
@@ -198,7 +198,8 @@ function classifyContact(transcript: PerformanceTranscriptItem[], fullName: stri
     const text = normalizeText(item.message);
     const earlierMessages = transcript.slice(0, index)
       .filter(item => item.role === "user" && typeof item.message === "string").map(item => item.message!);
-    const automatedType = isRepeatedPhoneMenuFragment(text, earlierMessages) ? "ivr" : automatedContactType(text);
+    const automatedType = inAutomation && automation.has("screening") && isScreeningNameEcho(text) ? "screening" :
+      isRepeatedPhoneMenuFragment(text, earlierMessages) ? "ivr" : automatedContactType(text);
     if (automatedType) {
       flush(true);
       automatedIndexes.add(index);
@@ -447,6 +448,7 @@ export function buildVoicePerformanceLog(input: BuildVoicePerformanceLogInput): 
     targetAgentAnswered: false,
     category: terminalCategory,
     gatekeeper: terminalCategory === "human_gatekeeper",
+    humanIndexes: terminalCategory === "human_gatekeeper" ? classifiedContact.humanIndexes : new Set<number>(),
   } : classifiedContact;
   const humanTranscript = transcript.map((item, index) => item.role === "user" && !contact.humanIndexes.has(index)
     ? { ...item, message: undefined }

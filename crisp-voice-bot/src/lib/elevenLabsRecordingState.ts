@@ -88,6 +88,12 @@ export function isClippedScreeningInstruction(message: string): boolean {
   return /^(?:(?:hi|hello)[.!?, ]+)?if you record your(?:\s+name)?[ .\u2026\u2014-]*$/i.test(normalizeText(message));
 }
 
+// Callers can speak after screening. Only the exact echo of Maya's submitted
+// name with a bare hello is treated as part of an already established screener.
+export function isScreeningNameEcho(message: string): boolean {
+  return /^(?:thanks|thank you)[, ]+maya[.! ]+hello[.!? ]*$/.test(normalizeText(message));
+}
+
 function isAutomatedMessage(message: string): boolean {
   const text = normalizeText(message);
 
@@ -178,6 +184,8 @@ export function isRecordingOrScreeningArtifact(
   }
   const humanAfterAutomation = messages.slice(lastAutomationIndex + 1).some((message, offset) =>
     isLikelyHumanMessage(message) &&
+    !(isScreeningNameEcho(message) && messages.slice(0, lastAutomationIndex + 1).some(earlier =>
+      isClippedScreeningInstruction(earlier) || /\b(?:record|state) (?:your )?name\b/i.test(earlier))) &&
     !isRepeatedPhoneMenuFragment(message, messages.slice(0, lastAutomationIndex + 1 + offset)) &&
     !(hasGoogleCallAssist && isGoogleCallAssistContinuation(message)),
   );

@@ -56,6 +56,17 @@ test("final screen, accepted admin message and lender-side decline outrank gener
     "No, I've already got contacts with the bank. I think I'm, I think I'm okay. We'll wait and see, but so far, so good.",
     "Understood. Thanks for letting me know.", "Okay. Yep. Thanks."];
   assert.equal(classify(decline, "Mindi"), "answered_not_interested");
+  const screened = ["Hi. If you record your name and reason for calling, I'll see if this person is available.",
+    "Maya with Crisp Short Sales, about the short-sale listing.", "Thanks, Maya. Hello?", "Hi, this is Maya with Crisp Short Sales."];
+  assert.equal(classify(screened, "Pedro", 2), "agent_not_available");
+  assert.notEqual(classify([...screened, "This is Pedro. What can I help with?"], "Pedro", 2), "agent_not_available");
+  const namedCoverage = [...screened.slice(0, 2), "Thanks, Maya. Please stay on the line.", "...",
+    "Hi, this is Catherine. Hello.", "Hi, this is Maya with Crisp Short Sales. Is Fourteen Oh Eight Solar your listing?",
+    "Yes.", "Would help with lender paperwork or calls be useful for this listing?", "I am using shortsale.co.",
+    "Understood. Thanks for letting me know."];
+  assert.equal(classify(namedCoverage, "Catharine"), "answered_not_interested");
+  namedCoverage[8] = "I am using shortsale.co. Could you call me tomorrow at ten?";
+  assert.notEqual(classify(namedCoverage, "Catharine"), "answered_not_interested");
 });
 
 test("approved plural opt-out wins and filler timing never invents or overrides consent", async () => {
@@ -1045,6 +1056,16 @@ const terminalAutomatedScreenerScenarios = [
       { role: "user", message: "The call could not be connected. Goodbye." },
     ],
   },
+  {
+    name: "screener_echo_and_bare_hello",
+    firstName: "Pedro",
+    transcript: [
+      { role: "user", message: "Hi. If you record your name and reason for calling, I'll see if this person is available." },
+      { role: "agent", message: "Maya with Crisp Short Sales, about the short-sale listing." },
+      { role: "user", message: "Thanks, Maya. Hello?" },
+      { role: "agent", message: "Hi, this is Maya with Crisp Short Sales. We help with short-sale lender paperwork." },
+    ],
+  },
 ] as const;
 
 for (const scenario of terminalAutomatedScreenerScenarios) {
@@ -1108,6 +1129,7 @@ for (const scenario of terminalAutomatedScreenerScenarios) {
       assert.equal(performance.contactEvidence.reviewBucket, "recorded_screener");
       assert.equal(performance.contactEvidence.humanAnswered, false);
       assert.equal(performance.contactEvidence.gatekeeper, false);
+      assert.deepEqual(performance.contactEvidence.humanTurnIndexes, []);
     } finally {
       measurementConversations.delete(conversationId);
     }

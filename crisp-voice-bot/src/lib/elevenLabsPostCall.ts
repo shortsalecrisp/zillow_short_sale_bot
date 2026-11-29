@@ -18,7 +18,7 @@ import { getElevenLabsCallContextByConversationId } from "./elevenLabsCallContex
 import { buildVoicePerformanceLog } from "./elevenLabsPerformanceLog";
 import { hasClearLiveTransferConsent, isMisfiredLiveTransferRequest } from "./elevenLabsTransferConsent";
 import { looksLikeCallEndingRequest, looksLikeDoNotCall } from "./elevenLabsDoNotCall";
-import { hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedPersonalVoicemailGreeting, isRecordingOrScreeningArtifact } from "./elevenLabsRecordingState";
+import { hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedPersonalVoicemailGreeting, isRecordingOrScreeningArtifact, isScreeningNameEcho } from "./elevenLabsRecordingState";
 import { requestInfoEmailApproval } from "./requestInfoEmailApproval";
 import { postSheetUpdate, requestVoiceQueueRefill } from "./sheetUpdateClient";
 import { updateVoiceLeadRow } from "./updateVoiceLeadRow";
@@ -1309,6 +1309,9 @@ export function shouldTreatAsNotInterested(conversation: ElevenLabsConversation)
       if (!next.message || !hasMeaningfulSpokenContent(next.message)) continue;
       if (next.role !== "user" || !liveMessages.has(next.message)) return false;
       const answer = normalizeText(next.message).replace(/^(?:(?:u[hm]+|oh|n-)[, ]*)/, "");
+      // A direct answer naming active short-sale coverage closes this offer.
+      // A domain with no short-sale meaning or a compound request does not.
+      if (helpQuestion && /^(?:no[, ]+)?(?:i(?:'m| am)|we(?:'re| are)) (?:already )?(?:using|working with) (?:shortsale\.co|(?:a|an|our|my) (?:own )?short[- ]sale (?:coordinator|negotiator|processor))(?:[,. ]+(?:thanks|thank you))?[.! ]*$/.test(answer)) return true;
       if (helpQuestion && /^no[, ]+(?:i|we)(?:'ve| have)? already (?:have |got )?(?:contacts?|a contact) (?:with|at) (?:the |my |our )?(?:bank|lender)\b/.test(answer) &&
           !/\?|\bbut\b(?! so far\b)|\b(?:call me|call us|call back|can you|could you|would you|i (?:want|need|would like))\b/.test(answer)) return true;
       if (/^(?:no|nope)[, ]+(?:i think )?(?:we're|we are) (?:good|all set|fine)[.!? ]*$/.test(answer)) return true;
@@ -2186,6 +2189,7 @@ export function hasLiveHumanAfterAutomatedScreening(conversation: ElevenLabsConv
         continue;
       }
       const automatedContinuation = /\b(?:person (?:you called|you are calling|you're calling) (?:is|was) (?:not )?available|leave an additional message|can you tell me more about the details|checking with the person you called)\b/.test(text) ||
+        isScreeningNameEcho(text) ||
         /\b(?:person|party) you(?:'re| are) (?:calling|trying to reach)\b.{0,45}\b(?:cannot|can't|could not|is not|isn't) (?:take|answer) (?:your |the )?call\b/.test(text) ||
         /\b(?:the )?call could not be connected\b/.test(text) ||
         /^(?:(?:as soon as possible|thank you|thanks|goodbye|good day|not available|please hold|one moment)[.!? ]*)+$/.test(text) ||
