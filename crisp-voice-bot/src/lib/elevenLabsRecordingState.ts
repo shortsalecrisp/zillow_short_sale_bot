@@ -50,14 +50,30 @@ export function isUnaddressedFinancialBroadcast(message: string): boolean {
 export function hasTerminalVoicemailManagementMenu(transcript: RecordingStateTranscriptItem[]): boolean {
   const messages = transcript.filter(item => item.role === "user" && typeof item.message === "string")
     .map(item => normalizeText(item.message!));
-  const menu = (text: string) => /\b(?:listen to|review) (?:your |the )?message\b/.test(text) &&
-    /\b(?:erase|rerecord|re-record)\b/.test(text) && /\bpress (?:one|two|three|four|[1-4])\b/.test(text);
+  const menu = (text: string) =>
+    (/\b(?:listen to|review) (?:your |the )?message\b/.test(text) &&
+      /\b(?:erase|rerecord|re-record)\b/.test(text) && /\bpress (?:one|two|three|four|[1-4])\b/.test(text)) ||
+    (/\b(?:volver a )?escuchar (?:su|el) mensaje\b/.test(text) &&
+      /\b(?:borrar|volver a grabar)\b/.test(text) && /\b(?:oprima|presione|pulse) (?:uno|dos|tres|cuatro|[1-4])\b/.test(text));
   const index = messages.findIndex(menu);
   if (index < 0) return false;
   // Only the exact canned completion can follow the menu without establishing
   // a human pickup. Any other substantive later speech remains authoritative.
   return messages.slice(index + 1).every(text => !text || text === "..." || menu(text) ||
-    /^(?:sorry you(?:'re| are) having trouble[.! ]*)?your message has been sent[.! ]*(?:please try again later[.! ]*)?(?:goodbye[.! ]*)?$/.test(text));
+    /^(?:sorry you(?:'re| are) having trouble[.! ]*)?your message has been sent[.! ]*(?:please try again later[.! ]*)?(?:goodbye[.! ]*)?$/.test(text) ||
+    /^su mensaje (?:ha sido|fue) enviado[.! ]*(?:adi[oó]s[.! ]*)?$/.test(text));
+}
+
+export function hasTerminalGoogleCallAssistUnavailable(transcript: RecordingStateTranscriptItem[]): boolean {
+  const caller = transcript.filter(item => item.role === "user" && typeof item.message === "string")
+    .map(item => normalizeText(item.message!)).filter(text => /[\p{L}\p{N}]/u.test(text));
+  const opening = caller.findIndex(text => /\bcall assist by google\b/.test(text));
+  if (opening < 0 || caller.slice(0, opening).some(text => !/^(?:hi|hello)[.!? ]*$/.test(text))) return false;
+  const ending = /^(?:unfortunately[, ]+)?the person you(?:'re| are) calling (?:cannot|can't) (?:take|answer) your call(?: right now| at this time)?[.! ]*(?:have a (?:nice|good|great) day[.! ]*)?$/;
+  return ending.test(caller.at(-1) ?? "") && caller.slice(opening + 1, -1).every(text =>
+    /^hello[.!? ]*$/.test(text) ||
+    /^(?:hello[.!? ]+)?before i try to connect you[, ]+could you please give me a quick description of why you(?:'re| are) calling[.!? ]*$/.test(text) ||
+    isGoogleCallAssistContinuation(text));
 }
 
 export function isRecordedNoVoicemailGreeting(message: string): boolean {

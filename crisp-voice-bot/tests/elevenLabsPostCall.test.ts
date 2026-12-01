@@ -22,6 +22,65 @@ process.env.ALERT_EMAIL_TO = "";
 
 const originalAdapter = axios.defaults.adapter;
 
+test("terminal menu, Google screening and a final service refusal win over provisional labels", async () => {
+  const api = await import("../src/lib/elevenLabsPostCall");
+  const user = (message: string) => ({role:"user", message});
+  const agent = (message: string) => ({role:"agent", message});
+  const classify = (transcript: Array<{role:string;message:string}>, attempt = 1) =>
+    api.getAuthoritativeTerminalCallResult({status:"done", transcript}, attempt, {firstName:"Taylor"});
+  const menu = user("Para volver a escuchar su mensaje, oprima uno. Para borrar y volver a grabar su mensaje, oprima tres.");
+  assert.equal(classify([user("Hola, mi nombre es Taylor."), agent("Hola Taylor."), menu], 2), "voicemail_reached_final_attempt");
+  assert.notEqual(classify([menu, user("This is Taylor, the listing agent.")], 2), "voicemail_reached_final_attempt");
+  const google = [
+    user("Hi. I'm call assist by Google, recording this call for the person you're trying to reach."),
+    agent("Maya."),
+    user("Hello? Before I try to connect you, could you please give me a quick description of why you're calling?"),
+    agent("Maya with Crisp Short Sales."),
+    user("Unfortunately, the person you're calling cannot take your call right now. Have a nice day."),
+  ];
+  assert.equal(classify(google), "agent_not_available");
+  const decline = [
+    user("Hello?"), agent("Is 123 Example Lane your listing?"), user("Yes."),
+    agent("Would help with lender paperwork or calls be useful for this listing?"), user("Yes."),
+    agent("No, we're a separate short-sale processing service, not the bank. Do you still..."),
+    user("No. No, thank you. N- no, we don't need it. Thank you so much."),
+    agent("Understood. Thanks for letting me know."), user("Oh, okay."),
+  ];
+  assert.equal(classify(decline), "answered_not_interested");
+  assert.notEqual(classify([...decline, user("Actually, please call me tomorrow at one.")]), "answered_not_interested");
+});
+
+test("a confirmed appointment and matching final callback receipt count as captured, never completed", async () => {
+  const {getCallbackAppointmentTimeForPerformance} = await import("../src/lib/elevenLabsPostCall");
+  const {buildVoicePerformanceLog} = await import("../src/lib/elevenLabsPerformanceLog");
+  const transcript = [
+    {role:"user",message:"Taylor."},
+    {role:"agent",message:"Hi, is 123 Example Lane your listing?"},
+    {role:"user",message:"Yes."},
+    {role:"agent",message:"Would you like me to see if Yoni, our short-sale specialist, can join this call now?"},
+    {role:"user",message:"Oh, is there anything that I can set an appointment for tomorrow around 1 o'clock?"},
+    {role:"agent",message:"Sure, I can request a callback from Yoni for tomorrow around one o'clock. Is this the best number for him to reach you?"},
+    {role:"user",message:"Yes."},
+    {role:"agent",message:"Thanks. I've received your callback request.",tool_results:[
+      {tool_name:"callback_requested",result_value:JSON.stringify({requestCaptured:true,callbackTime:"tomorrow around one o'clock"})},
+    ]},
+    {role:"user",message:"Thank you. Thank you."},
+  ];
+  const callbackAppointmentTime = getCallbackAppointmentTimeForPerformance({status:"done",transcript});
+  assert.equal(callbackAppointmentTime, "tomorrow around 1 o'clock");
+  assert.equal(getCallbackAppointmentTimeForPerformance({status:"done",transcript:[...transcript,{role:"user",message:"Cancel that callback."}]}), undefined);
+  const parse = (conversationId: string, useReceipt = true) => JSON.parse(buildVoicePerformanceLog({
+    conversationId, callbackAppointmentTime, callbackConsent:null, metadata:{rowNumber:4, fullName:"Taylor Sample",callAttemptNumber:1},
+    conversation:{conversation_id:"appointment",status:"done",transcript:useReceipt ? transcript : transcript.map(({tool_results,...turn})=>turn)},
+    outcome:"Callback requested",summary:"",transcript:"",
+  }).split("\n").slice(1).join("\n")).handoffEvidence;
+  assert.equal(parse("appointment").callbackRequested, true);
+  assert.equal(parse("appointment").callbackRequestCaptured, true);
+  assert.equal(parse("appointment").callbackCompleted, null);
+  assert.equal(parse("other").callbackRequestCaptured, false);
+  assert.equal(parse("appointment", false).callbackRequestCaptured, false);
+});
+
 test('completed broker mailbox never becomes a gatekeeper, delivery proof or callback request', async () => {
   const api = await import('../src/lib/elevenLabsPostCall');
   const greeting = "This is Lee Synthetic, associate broker with Synthetic Realty. Thank you so much for your call today. Please feel free to leave a message, send me a text, and your phone number, and I'll certainly give you a call back as soon as possible. You have a great day. Bye-bye.";

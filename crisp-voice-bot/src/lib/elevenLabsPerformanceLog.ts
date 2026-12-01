@@ -1,6 +1,6 @@
 import type { CallMetadata } from "../types";
 import { isOrganizationServiceGreeting, matchesReviewedFirstName } from "./elevenLabsContactIdentity";
-import { isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedPersonalVoicemailGreeting, isRepeatedPhoneMenuFragment, isScreeningNameEcho } from "./elevenLabsRecordingState";
+import { hasTerminalGoogleCallAssistUnavailable, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedPersonalVoicemailGreeting, isRepeatedPhoneMenuFragment, isScreeningNameEcho } from "./elevenLabsRecordingState";
 import {
   hasCallbackOrLaterSignal,
   hasClearLiveTransferConsent,
@@ -106,6 +106,7 @@ type BuildVoicePerformanceLogInput = {
   summary: string;
   transcript: string;
   callbackConsent?: { callbackTime: string } | null;
+  callbackAppointmentTime?: string;
   terminalCallResult?: string | null;
 };
 
@@ -169,7 +170,9 @@ function classifyContact(transcript: PerformanceTranscriptItem[], fullName: stri
   let lastAssistantMessage = "";
   let hasSpokenUserContent = false;
 
-  if (isAutomatedMessageTakerConversation(transcript)) {
+  const terminalAutomation = hasTerminalVoicemailManagementMenu(transcript) ? "voicemail" :
+    hasTerminalGoogleCallAssistUnavailable(transcript) || isAutomatedMessageTakerConversation(transcript) ? "screening" : null;
+  if (terminalAutomation) {
     transcript.forEach((item, index) => {
       if (item.role === "user" && typeof item.message === "string" && hasMeaningfulSpokenContent(item.message)) {
         automatedIndexes.add(index);
@@ -177,7 +180,7 @@ function classifyContact(transcript: PerformanceTranscriptItem[], fullName: stri
       }
     });
     return { humanIndexes, automatedIndexes, hasSpokenUserContent, humanAnswered: false,
-      targetAgentAnswered: false, category: "screening", gatekeeper: false, automation: ["screening"] as AutomatedContact[] };
+      targetAgentAnswered: false, category: terminalAutomation, gatekeeper: false, automation: [terminalAutomation] };
   }
 
   const flush = (beforeAutomation: boolean) => {
@@ -523,9 +526,14 @@ export function buildVoicePerformanceLog(input: BuildVoicePerformanceLogInput): 
   const aiSuspicion = /\b(?:ai|chatbot|robot|actual human|real person|human being)\b/i.test(agentText);
   const finalReceiptMatched = input.conversation.conversation_id === input.conversationId &&
     ["done", "failed"].includes(input.conversation.status ?? "");
-  const callbackConsent = contact.humanAnswered === true && Boolean(input.callbackConsent);
+  // A caller's explicit appointment plus a matching successful tool receipt
+  // proves capture. A tool invocation alone cannot stand in for consent.
+  const appointmentTime = input.callbackAppointmentTime;
+  const callbackTime = input.callbackConsent?.callbackTime ??
+    (appointmentTime && finalReceiptMatched && hasCapturedCallbackResult(transcript, appointmentTime) ? appointmentTime : null);
+  const callbackConsent = contact.humanAnswered === true && callbackTime !== null;
   const callbackRequestCaptured = finalReceiptMatched && callbackConsent &&
-    hasCapturedCallbackResult(transcript, input.callbackConsent!.callbackTime);
+    hasCapturedCallbackResult(transcript, callbackTime);
   const transferCompleted = finalReceiptMatched && clearLiveTransferConsent && hasSuccessfulTransferResult(transcript);
   const productionRelease = v4ProductionReceiptRelease({ finalReceiptMatched,
     testMode: Boolean(input.metadata.testMode || input.metadata.providerProofCall), durationSecs,
@@ -672,8 +680,8 @@ export function buildVoicePerformanceLog(input: BuildVoicePerformanceLogInput): 
     handoffEvidence: {
       source: "caller_transcript_and_matching_final_tool_receipt",
       callbackToolFired: toolCallNames.includes("callback_requested"),
-      callbackRequested: input.callbackConsent === undefined ? null : callbackConsent,
-      callbackTime: callbackConsent ? input.callbackConsent!.callbackTime : null,
+      callbackRequested: input.callbackConsent === undefined && !appointmentTime ? null : callbackConsent,
+      callbackTime: callbackConsent ? callbackTime : null,
       callbackRequestCaptured,
       callbackCompleted: null,
       clearLiveTransferConsent,

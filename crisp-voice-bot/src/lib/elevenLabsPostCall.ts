@@ -18,7 +18,7 @@ import { getElevenLabsCallContextByConversationId } from "./elevenLabsCallContex
 import { buildVoicePerformanceLog } from "./elevenLabsPerformanceLog";
 import { hasClearLiveTransferConsent, isMisfiredLiveTransferRequest } from "./elevenLabsTransferConsent";
 import { looksLikeCallEndingRequest, looksLikeDoNotCall } from "./elevenLabsDoNotCall";
-import { hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedPersonalVoicemailGreeting, isRecordingOrScreeningArtifact, isScreeningNameEcho } from "./elevenLabsRecordingState";
+import { hasTerminalGoogleCallAssistUnavailable, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedPersonalVoicemailGreeting, isRecordingOrScreeningArtifact, isScreeningNameEcho } from "./elevenLabsRecordingState";
 import { requestInfoEmailApproval } from "./requestInfoEmailApproval";
 import { postSheetUpdate, requestVoiceQueueRefill } from "./sheetUpdateClient";
 import { updateVoiceLeadRow } from "./updateVoiceLeadRow";
@@ -807,6 +807,25 @@ export function getExplicitCallbackConsent(conversation: ElevenLabsConversation)
   return consent;
 }
 
+export function getCallbackAppointmentTimeForPerformance(conversation: ElevenLabsConversation): string | undefined {
+  if (shouldTreatAsDoNotCall(conversation) || shouldTreatAsRecordingArtifact(conversation)) return undefined;
+  const turns = (conversation.transcript ?? []).filter(item =>
+    item.message && hasMeaningfulSpokenContent(item.message));
+  const liveMessages = new Set(liveContactMessages(conversation));
+  for (let index = turns.length - 3; index >= 0; index--) {
+    const [request, recap, confirmation] = turns.slice(index, index + 3);
+    if (request.role !== "user" || !liveMessages.has(request.message!) ||
+        !/\b(?:can i (?:set|schedule)|i can (?:set|schedule)|i(?:'d| would) like to (?:set|schedule)) an appointment\b/.test(normalizeText(request.message!))) continue;
+    if (!["assistant", "agent"].includes(recap.role ?? "") ||
+        !/\brequest a callback from yoni\b.{0,100}\b(?:is this|is that) the best number\b/.test(normalizeText(recap.message!)) ||
+        confirmation.role !== "user" || !isSimplePositiveResponse(confirmation.message!)) continue;
+    const laterUserTurns = turns.slice(index + 3).filter(item => item.role === "user");
+    if (laterUserTurns.some(item => !/^(?:(?:thanks|thank you|goodbye|bye)[.!?, ]*)+$/.test(normalizeText(item.message!)))) return undefined;
+    return callbackTimingWords(request.message!);
+  }
+  return undefined;
+}
+
 export function getUnconsentedTransferReviewResult(
   conversation: ElevenLabsConversation,
 ): "interested_followup_review" | "contact_request_review" | undefined {
@@ -1291,6 +1310,12 @@ export function shouldTreatAsNotInterested(conversation: ElevenLabsConversation)
 
   const text = normalizeText(`${conversation.analysis?.transcript_summary ?? ""} ${transcriptText(conversation)}`);
   const liveMessages = new Set(liveContactMessages(conversation));
+  const serviceWasOffered = messages.some(item => ["agent", "assistant"].includes(item.role ?? "") &&
+    /\bwould help with lender paperwork or calls be useful\b/i.test(item.message ?? ""));
+  const lastSubstantiveCallerTurn = liveContactMessages(conversation).map(normalizeText).filter(message =>
+    !/^(?:(?:oh|ok(?:ay)?|thank you|thanks|goodbye|bye)[.!?, ]*)+$/.test(message)).at(-1) ?? "";
+  const terminalServiceRefusal = serviceWasOffered &&
+    /^(?:(?:no(?:[, ]+(?:thanks|thank you))?|n-)[.!?, ]+)*(?:i|we) (?:don't|do not) (?:need|want) (?:it|this|that|(?:your )?help)(?:[.!?, ]+(?:thanks|thank you(?: so much)?))?[.! ]*$/.test(lastSubstantiveCallerTurn);
   const contextualServiceDecline = messages.some((item, index) => {
     if ((item.role !== "assistant" && item.role !== "agent") || !item.message) return false;
     const question = normalizeText(item.message);
@@ -1375,6 +1400,7 @@ export function shouldTreatAsNotInterested(conversation: ElevenLabsConversation)
     shouldTreatAsAlreadyHasShortSaleHelp(conversation) ||
     confirmedListingDecline ||
     directServiceRefusal ||
+    terminalServiceRefusal ||
     directPoliteRefusal ||
     declinedServiceAfterIdentityClarification(conversation) ||
     contextualServiceDecline ||
@@ -1564,6 +1590,7 @@ export function getAuthoritativeTerminalCallResult(
     // automation, never evidence that a human target answered and hung up.
     return getVoicemailOrNoAnswerCallResult(conversation, callAttemptNumber) ?? "agent_not_available";
   }
+  if (hasTerminalGoogleCallAssistUnavailable(conversation.transcript ?? [])) return "agent_not_available";
 
   const callerTurns = (conversation.transcript ?? []).filter(item => item.role === "user" && typeof item.message === "string");
   const phoneMenuIndexes = callerTurns.flatMap((item, index) =>
@@ -2620,6 +2647,7 @@ async function processPostCallOutcomeForConversationUnlocked(
   const buildPerformanceNotes = (outcome: string, performanceSummary = summary): string =>
     buildVoicePerformanceLog({
       callbackConsent: getExplicitCallbackConsent(conversation) ?? null,
+      callbackAppointmentTime: getCallbackAppointmentTimeForPerformance(conversation),
       conversationId,
       metadata,
       conversation,
