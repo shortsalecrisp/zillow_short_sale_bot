@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { looksLikeCallEndingRequest } from "./elevenLabsDoNotCall";
 import { isAutomatedMessageTakerConversation } from "./elevenLabsRecordingState";
+import { isExplicitServiceRefusalText } from "./elevenLabsServiceRefusal";
 
 export const MAX_TERMINAL_HISTORY_BYTES = 256 * 1024;
 const MAX_ENTRIES = 2000;
@@ -156,6 +157,18 @@ function isServiceDeclined(text: string): boolean {
     || /^(?:no(?: (?:thanks|thank you))? )?(?:i|we) (?:don't|do not) (?:need|want) (?:any |your |the )?(?:help|service|services|assistance)(?: (?:thanks|thank you))?$/.test(cleaned);
 }
 
+function currentContextualServiceRefusal(entries: HistoryEntry[]): boolean {
+  const offered=entries.some(e=>e.role==="agent"&&/\bwould help with lender paperwork or calls be useful\b/i.test(e.message??""));
+  if(!offered)return false;
+  let index=entries.length-1;
+  while(index>=0){const e=entries[index],text=normalize(e.message??"");
+    if(e.role!=="user"||!/[a-z]/.test(text)||/^(?:(?:oh|ok(?:ay)?|thank you|thanks|goodbye|bye)[.!?, ]*)+$/.test(text)){index--;continue;}
+    if(!isExplicitServiceRefusalText(text)||isReportedOrConditional(text)||hasPendingQuestionOrCorrection(text))return false;
+    return !declinesOnlyOfferedAction(entries.slice(0,index+1),text);
+  }
+  return false;
+}
+
 function isPurposeConfusion(text: string): boolean {
   const cleaned = withoutPunctuation(text).replace(/[,]+/g, " ").replace(/\s+/g, " ").trim();
   return /^(?:what|huh|sorry what|i (?:still )?(?:do not|don't|dont) understand|i(?:'m| am) (?:still )?confused)$/.test(cleaned)
@@ -198,7 +211,7 @@ export function assessElevenLabsTerminalPermission(input: unknown, requestId = r
   response.ok = true;
   const callerMessages = entries.filter((entry) => entry.role === "user").map((entry) => entry.message!);
   const latest = normalize(callerMessages.at(-1) ?? "");
-  if (!latest || !/[a-z]/i.test(latest)) return { ...response, decision: "no_caller_words" };
+  if ((!latest || !/[a-z]/i.test(latest)) && !currentContextualServiceRefusal(entries)) return { ...response, decision: "no_caller_words" };
   response.latest_user_turn_hash = createHash("sha256").update(JSON.stringify([input.conversation_id, callerMessages])).digest("hex");
   const endingText = withoutNeutralClosingConditions(latest);
   const clauses = endingText.split(/(?<=[.!?;])|\b(?:but|actually)\b|\band (?=(?:please )?(?:stop|end|hang|disconnect|remove|take|never|do not|don't|no more)\b)/)
@@ -221,6 +234,7 @@ export function assessElevenLabsTerminalPermission(input: unknown, requestId = r
   // Repeated confusion is a request for repair, not the caller's permission to hang up.
   if (isPurposeConfusion(latest) || hasPendingQuestionOrCorrection(latest)) return { ...response, decision: "pending_question_or_correction" };
   if (isGoodbye(clauses)) return { ...response, permission: true, decision: "caller_goodbye" };
+  if (currentContextualServiceRefusal(entries)) return { ...response, permission: true, decision: "service_declined" };
   if (isServiceDeclined(latest) && !declinesOnlyOfferedAction(entries, latest)) return { ...response, permission: true, decision: "service_declined" };
   return { ...response, decision: "no_ending_request" };
 }

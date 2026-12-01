@@ -1,8 +1,59 @@
 # Uniform Conversion Comparison
 
-Current production script revision is r31. The owner ended the 50/50 experiment on November 25
+Current production script revision is r32. The owner ended the 50/50 experiment on November 25
 and selected v4 Turbo for all new conversations. This is an owner decision, not a proven
 statistical winner. Earlier releases and the closed comparison remain historical and are never pooled.
+
+## November 30: Approved Mailbox Completion And Callback Repair R32
+
+Yoni approved the scoped callback, mailbox, labeling, guarded-ending and held-receipt repairs.
+The guarded paired publisher changed exactly eleven workflow leaves per arm: three direct
+silent-exception conditions, three completed-mailbox routing conditions, three local policy
+prefixes, and the first-attempt voicemail prompt and tool description. The root remains the
+unchanged 6,411-word r30 policy, SHA-256
+`222f50cff8886fe5d42c456db7432b161c6aef525244e3ccd6006e83c1293ff9`.
+
+Both final branches and native allocation were independently read back at
+`2026-12-01T03:40:21.467Z` (November 30, 10:40:21.467 PM America/New_York).
+Exclude that transition second. Production release is `maya_v4_production_20261130_r32`,
+policy `maya-v4-production-20261130-r32`. November 25 model adoption and closed A/B are unchanged.
+
+- Flash **0%**: `agtvrsn_4201m8qv0qdxf5nvnr906t96038k`, `eleven_flash_v2`.
+- V4 **100%**: `agtvrsn_6001m8qv0tm6f4vtt359m8r7ds2q`, `eleven_v4_turbo`.
+- Shared normalized body: `3ca9bc321d5f59af0bf711dbab993a98d98693acc80e78d875e1447b9e40e286`.
+- Workflow: `1170be07c1375c03e0c29615164064d840204a312a8ddf42da1475eb951c5dee`.
+- Plan and exact paired receipt: artifact root `voice-r32-approved-repairs-20261130/paired-r32/`.
+
+Ordinary message invitations now use the deterministic attempt dispatcher on both attempts;
+the direct silent edge is limited to completed no-message/full mailboxes and terminal menus or
+unavailable screeners. A forwarded-to-voicemail fragment, pause or unfinished instruction cannot
+start message delivery. Native voicemail remains available only behind the exact first-attempt
+gate. Attempt two remains silent, unknown attempts wait, and later live speech/preferences,
+questions, hold, cancellation, opt-out and takeover retain priority. No tool binding, message,
+voice, model, turn setting, audio, protected platform/phone/WhatsApp/procedure or allocation changed.
+
+The validator additionally removes ONLY an own strictly-null
+`conversation_config.conversation.max_duration_warning_seconds` on the non-array conversation
+object. Absence stays absent; all other values, malformed containers and nested copies stay
+visible. Fresh exact r31 versions reproduce the original r31 hashes with this approved exception.
+The canonical verifier remains exactly three GETs plus the separate shared-audio GET.
+All 34 held r31 calls were freshly reverified for final identity, current phone/attempt, owning
+metrics, duplicates and listing-local windows. R31 has 34 genuine calls, not 34 true-live contacts
+or conversions; r28 production 23, r29 25 and r30 26 remain separate.
+
+The backend recognizes a timed appointment request followed by Maya's explicit callback recap
+and the caller's number confirmation as callback consent, retaining later revocation safeguards.
+The original hot-lead callback template is unchanged. A protected exact-identity recovery route
+can recover only a parser-cancelled alert with fresh final consent, preserving its stable
+Message-ID; accepted, sending, uncertain, held and actually revoked alerts cannot reopen.
+Maidelys's explicit contextual service refusal can end after acknowledgement/courtesy without
+turning silence into permission. Existing recording-label fixes are retained; four exact owning
+historical metric blocks were corrected without post-call replay or changing lead preferences.
+
+No calls, test calls, SMS, queue runs or transfer replays are authorized by this release.
+Configuration and synthetic tests do not prove organic message delivery, acoustic silence,
+overlap, handoff or conversion. Monitor the next genuine first/second-attempt mailboxes and
+terminal screeners, later live interruptions, callback capture and duplicate-safe owner alerts.
 
 ## November 29: Approved Mailbox Dispatch Repair R31
 

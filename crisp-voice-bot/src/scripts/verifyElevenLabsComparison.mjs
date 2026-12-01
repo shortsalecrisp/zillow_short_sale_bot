@@ -44,16 +44,29 @@ export const R30_PRODUCTION = {
   ],
 };
 
-export const R8_COMPARISON = {
+export const R31_PRODUCTION = {
   ...R30_PRODUCTION,
   cohort: 'maya_v4_production_20261129_r31',
   startedAt: '2026-11-29T14:29:29.708Z',
-  endedAt: null,
+  endedAt: '2026-12-01T03:40:21.467Z',
   sharedHash: '4a2a1bc53168a18330ce39bd3864f257d82e61a084f27fa6db748a2ac7c5fdab',
   workflowHash: 'c610e981f333f9d858495b2c7ebef49bce9f775370913339a63e0536eee377e9',
   arms: [
     { ...R30_PRODUCTION.arms[0], versionId: 'agtvrsn_6801m8kv90r0fw6tc0vyjznzb0zv' },
     { ...R30_PRODUCTION.arms[1], versionId: 'agtvrsn_7101m8kvc06neqh8xy7tgba3xmp6' },
+  ],
+};
+
+export const R8_COMPARISON = {
+  ...R31_PRODUCTION,
+  cohort: 'maya_v4_production_20261130_r32',
+  startedAt: '2026-12-01T03:40:21.467Z',
+  endedAt: null,
+  sharedHash: '3ca9bc321d5f59af0bf711dbab993a98d98693acc80e78d875e1447b9e40e286',
+  workflowHash: '1170be07c1375c03e0c29615164064d840204a312a8ddf42da1475eb951c5dee',
+  arms: [
+    { ...R31_PRODUCTION.arms[0], versionId: 'agtvrsn_4201m8qv0qdxf5nvnr906t96038k' },
+    { ...R31_PRODUCTION.arms[1], versionId: 'agtvrsn_6001m8qv0tm6f4vtt359m8r7ds2q' },
   ],
 };
 
@@ -149,6 +162,11 @@ export function comparisonWorkflow(workflow) {
 export function comparisonBody(agent) {
   const body = structuredClone({ conversation_config: agent.conversation_config, workflow: agent.workflow });
   body.workflow = comparisonWorkflow(body.workflow);
+  const conversation = body.conversation_config?.conversation;
+  if (isObject(conversation) && Object.hasOwn(conversation, 'max_duration_warning_seconds')
+      && conversation.max_duration_warning_seconds === null) {
+    delete conversation.max_duration_warning_seconds;
+  }
   if (isObject(body.conversation_config) && Object.hasOwn(body.conversation_config, 'avatar')
       && body.conversation_config.avatar === null) {
     delete body.conversation_config.avatar;

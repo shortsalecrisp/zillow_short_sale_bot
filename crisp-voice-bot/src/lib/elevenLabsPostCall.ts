@@ -16,6 +16,7 @@ import { sendCallTranscriptEmail } from "./sendCallTranscriptEmail";
 import { notifyMissingHandoffReview, type MissingHandoffReview } from "./voiceHandoffReviewAlert";
 import { getElevenLabsCallContextByConversationId } from "./elevenLabsCallContext";
 import { buildVoicePerformanceLog } from "./elevenLabsPerformanceLog";
+import { isExplicitServiceRefusalText } from "./elevenLabsServiceRefusal";
 import { hasClearLiveTransferConsent, isMisfiredLiveTransferRequest } from "./elevenLabsTransferConsent";
 import { looksLikeCallEndingRequest, looksLikeDoNotCall } from "./elevenLabsDoNotCall";
 import { hasTerminalGoogleCallAssistUnavailable, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedPersonalVoicemailGreeting, isRecordingOrScreeningArtifact, isScreeningNameEcho } from "./elevenLabsRecordingState";
@@ -804,10 +805,10 @@ export function getExplicitCallbackConsent(conversation: ElevenLabsConversation)
         timingText: item.message, timingSource: "caller" };
     }
   }
-  return consent;
+  return consent ?? getConfirmedCallbackAppointmentConsent(conversation);
 }
 
-export function getCallbackAppointmentTimeForPerformance(conversation: ElevenLabsConversation): string | undefined {
+function getConfirmedCallbackAppointmentConsent(conversation: ElevenLabsConversation): ExplicitCallbackConsent | undefined {
   if (shouldTreatAsDoNotCall(conversation) || shouldTreatAsRecordingArtifact(conversation)) return undefined;
   const turns = (conversation.transcript ?? []).filter(item =>
     item.message && hasMeaningfulSpokenContent(item.message));
@@ -821,9 +822,15 @@ export function getCallbackAppointmentTimeForPerformance(conversation: ElevenLab
         confirmation.role !== "user" || !isSimplePositiveResponse(confirmation.message!)) continue;
     const laterUserTurns = turns.slice(index + 3).filter(item => item.role === "user");
     if (laterUserTurns.some(item => !/^(?:(?:thanks|thank you|goodbye|bye)[.!?, ]*)+$/.test(normalizeText(item.message!)))) return undefined;
-    return callbackTimingWords(request.message!);
+    const timing=callbackTimingWords(request.message!);
+    if (!timing || /\b(?:if|unless|hypothetically|for example|my (?:voicemail|recording|script) says)\b/.test(normalizeText(request.message!))) continue;
+    return {callerText:request.message!,offerText:recap.message!,callbackTime:timing,timingText:request.message!,timingSource:"caller"};
   }
   return undefined;
+}
+
+export function getCallbackAppointmentTimeForPerformance(conversation: ElevenLabsConversation): string | undefined {
+  return getConfirmedCallbackAppointmentConsent(conversation)?.callbackTime;
 }
 
 export function getUnconsentedTransferReviewResult(
@@ -1315,7 +1322,7 @@ export function shouldTreatAsNotInterested(conversation: ElevenLabsConversation)
   const lastSubstantiveCallerTurn = liveContactMessages(conversation).map(normalizeText).filter(message =>
     !/^(?:(?:oh|ok(?:ay)?|thank you|thanks|goodbye|bye)[.!?, ]*)+$/.test(message)).at(-1) ?? "";
   const terminalServiceRefusal = serviceWasOffered &&
-    /^(?:(?:no(?:[, ]+(?:thanks|thank you))?|n-)[.!?, ]+)*(?:i|we) (?:don't|do not) (?:need|want) (?:it|this|that|(?:your )?help)(?:[.!?, ]+(?:thanks|thank you(?: so much)?))?[.! ]*$/.test(lastSubstantiveCallerTurn);
+    isExplicitServiceRefusalText(lastSubstantiveCallerTurn);
   const contextualServiceDecline = messages.some((item, index) => {
     if ((item.role !== "assistant" && item.role !== "agent") || !item.message) return false;
     const question = normalizeText(item.message);

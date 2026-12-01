@@ -19,6 +19,7 @@ export type CallbackAlertIdentity = { conversationId: string; rowNumber: number;
 type Status = "awaiting_final" | "sending" | "accepted" | "uncertain" | "cancelled" | "held";
 export type CallbackAlertState = CallbackAlertIdentity & { schema: "voice_callback_owner_alert_v1";
   status: Status; messageId: string; createdAt: string; updatedAt: string; reason?: string; requestedTiming?: string };
+export type CancelledCallbackRecovery = { conversationId: string; rowNumber: number; phone: string; messageId: string };
 type Mail = { subject: string; text: string; html: string; messageId: string };
 export type CallbackAlertDependencies = {
   read?: (key: string) => Promise<CallbackAlertState | undefined>;
@@ -126,13 +127,18 @@ export function createVoiceCallbackAlertService(deps: CallbackAlertDependencies 
     }
   }
 
-  async function settle(conversationId: string): Promise<string> {
+  async function settle(conversationId: string, recovery?: CancelledCallbackRecovery): Promise<string> {
     const key = PREFIX + conversationId;
     return lock(key, async () => {
       let state = await read(key);
       if (!state) return "not_queued";
       validate(state, conversationId);
-      if (state.status !== "awaiting_final") return state.status;
+      const cancelledConsentRecovery = Boolean(recovery && state.status === "cancelled" && state.reason === "no_current_live_callback_consent");
+      if (cancelledConsentRecovery && (recovery!.conversationId !== conversationId || recovery!.rowNumber !== state.rowNumber ||
+          normalizePhoneToE164(recovery!.phone) !== state.phone || recovery!.messageId !== state.messageId)) {
+        throw new Error("Cancelled callback recovery identity mismatch");
+      }
+      if (state.status !== "awaiting_final" && !cancelledConsentRecovery) return state.status;
       const activation = await policy();
       if (!activation) return "awaiting_activation";
       if (!Number.isFinite(Date.parse(activation.activatedAt))) throw new Error("Invalid callback alert activation policy");
@@ -156,6 +162,9 @@ export function createVoiceCallbackAlertService(deps: CallbackAlertDependencies 
       const held = holdReason(row);
       if (held) return (await save(key, state, { status: "held", reason: held })).status;
       if (await inboundBlocked(state.phone)) return "awaiting_final";
+      // Explicit recovery is limited to a proven parser cancellation. Reuse the
+      // original durable claim and template; accepted or uncertain sends never reopen.
+      if (cancelledConsentRecovery) state = await save(key, state, { status: "awaiting_final", reason: "approved_final_consent_recovery" });
       const owningCallbackRequested = ["yes", "true", "1"].includes(normalizeString(row[37]).toLowerCase());
       const owningCallbackTime = normalizeString(row[38]);
       // The live callback tool can persist exact caller timing before the final
@@ -260,7 +269,8 @@ export function createVoiceCallbackAlertService(deps: CallbackAlertDependencies 
       return { status, messageId: state.messageId };
     });
   }
-  return { enqueue, settle, recover, selfTest, activate, health };
+  const recoverCancelledConsent = (input: CancelledCallbackRecovery) => settle(input.conversationId, input);
+  return { enqueue, settle, recover, recoverCancelledConsent, selfTest, activate, health };
 }
 
 export const voiceCallbackAlerts = createVoiceCallbackAlertService();

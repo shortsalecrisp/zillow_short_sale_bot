@@ -22,6 +22,22 @@ function newShape(agent) {
 const expected = { ...R8_COMPARISON, sharedHash: digest(comparisonBody(fixture())), workflowHash: digest(fixture().workflow) };
 const allocation = () => ({ meta: { total: 2 }, results: R8_COMPARISON.arms.map(arm => ({ id: arm.branchId, is_archived: false, current_live_percentage: 50 })) });
 
+test('only an own null conversation max-duration warning is a response default', () => {
+  const base=fixture();base.conversation_config.conversation={protected:true};
+  const fresh=structuredClone(base);fresh.conversation_config.conversation.max_duration_warning_seconds=null;
+  const before=JSON.stringify(fresh);assert.deepEqual(comparisonBody(fresh),comparisonBody(base));assert.equal(JSON.stringify(fresh),before);
+  for(const value of [false,true,0,30,'null',[],{}]){
+    const a=structuredClone(base);a.conversation_config.conversation.max_duration_warning_seconds=value;
+    assert.notEqual(digest(comparisonBody(a)),digest(comparisonBody(base)));
+  }
+  for(const value of [null,false,0,'',[]]){
+    const a=fixture();a.conversation_config.conversation=value;
+    assert.deepEqual(comparisonBody(a).conversation_config.conversation,value);
+  }
+  const nested=structuredClone(base);nested.conversation_config.conversation.nested={max_duration_warning_seconds:null};
+  assert.notEqual(digest(comparisonBody(nested)),digest(comparisonBody(base)));
+});
+
 test('only the own null built-in escalate response default is reconciled', () => {
   const fresh = fixture(); fresh.conversation_config.agent.prompt.built_in_tools.escalate = null;
   const before = JSON.stringify(fresh);

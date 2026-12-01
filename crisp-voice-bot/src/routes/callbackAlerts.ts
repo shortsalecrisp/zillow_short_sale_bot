@@ -26,6 +26,16 @@ export function createCallbackAlertsRouter(service = voiceCallbackAlerts) {
     try { res.json({ ok: true, ...await service.selfTest(), synthetic: true, callsPlaced: 0, leadRowsChanged: 0 }); }
     catch (error) { next(error); }
   });
+  router.post("/recover-cancelled-consent", async (req, res, next) => {
+    const { conversationId, rowNumber, phone, messageId, expectedRecipient, recover } = req.body ?? {};
+    if (recover !== true || expectedRecipient !== config.emailAlerts.to || !/^conv_[a-zA-Z0-9]+$/.test(conversationId ?? "") ||
+        !Number.isInteger(rowNumber) || rowNumber < 2 || typeof phone !== "string" || typeof messageId !== "string") {
+      res.status(409).json({ ok: false, error: "Exact approved callback identity and owner recipient required" }); return;
+    }
+    try { res.json({ ok: true, status: await service.recoverCancelledConsent({ conversationId, rowNumber, phone, messageId }),
+      callsPlaced: 0, leadRowsChanged: 0 }); }
+    catch (error) { next(error); }
+  });
   return router;
 }
 export default createCallbackAlertsRouter();

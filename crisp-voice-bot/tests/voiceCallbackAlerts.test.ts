@@ -31,6 +31,46 @@ function fixture(){
   Object.assign(deps,{policy:async()=>({activatedAt:'2026-11-11T14:00:00Z'})});
   return {row,receipt,states,sent,deps,block:()=>{blocked=true;}};
 }
+test('explicit parser-cancellation recovery reuses the original claim and sends once through the original template', async()=>{
+  const {createVoiceCallbackAlertService}=await import('../src/lib/voiceCallbackAlerts');
+  const f=fixture(),service=createVoiceCallbackAlertService(f.deps);
+  await service.enqueue(identity);
+  const state=f.states.get(prefix+identity.conversationId);
+  Object.assign(state,{status:'cancelled',reason:'no_current_live_callback_consent'});
+  const input={conversationId:identity.conversationId,rowNumber:identity.rowNumber,phone:identity.phone,messageId:state.messageId};
+  await assert.rejects(service.recoverCancelledConsent({...input,messageId:'wrong'}),/identity mismatch/);
+  assert.deepEqual(await Promise.all([service.recoverCancelledConsent(input),service.recoverCancelledConsent(input)]),['accepted','accepted']);
+  assert.equal(f.sent.length,1);assert.equal(f.sent[0].messageId,state.messageId);
+  assert.equal(f.sent[0].subject,'NEW LEAD 🔥 - SCHEDULED CALLBACK - Synthetic Owner');
+  await createVoiceCallbackAlertService(f.deps).recoverCancelledConsent(input);assert.equal(f.sent.length,1);
+});
+test('appointment-to-callback confirmation survives final settlement and produces the original owner alert',async()=>{
+  const {createVoiceCallbackAlertService}=await import('../src/lib/voiceCallbackAlerts');
+  const f=fixture();f.receipt.transcript=[
+    {role:'agent',message:'Would help with lender paperwork or calls be useful for this listing?'},{role:'user',message:'Yes.'},
+    {role:'user',message:"Oh, is there anything that I can set an appointment for tomorrow around 1 o'clock?"},
+    {role:'agent',message:"Sure, I can request a callback from Yoni for tomorrow around one o'clock. Is this the best number for him to reach you?"},
+    {role:'user',message:'Yes.'},{role:'agent',message:"Thanks. I've received your callback request."},{role:'user',message:'Thank you. Thank you.'}];
+  const service=createVoiceCallbackAlertService(f.deps);await service.enqueue(identity);
+  assert.equal(await service.settle(identity.conversationId),'accepted');
+  assert.match(f.sent[0].text,/Scheduled Time: tomorrow around 1 o'clock/);
+  assert.equal(f.sent[0].subject,'NEW LEAD 🔥 - SCHEDULED CALLBACK - Synthetic Owner');
+  await service.settle(identity.conversationId);assert.equal(f.sent.length,1);
+});
+test('cancelled callback recovery cannot reopen accepted, uncertain, sending, held or superseded alerts',async()=>{
+  const {createVoiceCallbackAlertService}=await import('../src/lib/voiceCallbackAlerts');
+  for(const status of ['accepted','uncertain','sending','held','cancelled']){
+    const f=fixture(),s=createVoiceCallbackAlertService(f.deps);await s.enqueue(identity);
+    const state=f.states.get(prefix+identity.conversationId);Object.assign(state,{status,reason:'actual_revocation'});
+    assert.equal(await s.recoverCancelledConsent({...identity,messageId:state.messageId}),status);assert.equal(f.sent.length,0);
+  }
+  for(const message of ['Cancel the callback.','Only email me.']){
+    const f=fixture(),s=createVoiceCallbackAlertService(f.deps);await s.enqueue(identity);
+    const state=f.states.get(prefix+identity.conversationId);Object.assign(state,{status:'cancelled',reason:'no_current_live_callback_consent'});
+    f.receipt.transcript.push({role:'user',message});
+    assert.equal(await s.recoverCancelledConsent({...identity,messageId:state.messageId}),'cancelled');assert.equal(f.sent.length,0);
+  }
+});
 test("Darcy-style filler preserves the requested time in the original template and remains duplicate-safe",async()=>{
   const {createVoiceCallbackAlertService}=await import('../src/lib/voiceCallbackAlerts');
   const f=fixture();f.receipt.transcript=[
@@ -174,7 +214,7 @@ test("live callback route saves durable notification work before acknowledgment 
 
 test("self-test requires authenticated matching owner recipient and cannot choose a different destination",async()=>{
   const {createCallbackAlertsRouter}=await import('../src/routes/callbackAlerts');let sends=0;
-  const service={enqueue:async()=>'',settle:async()=>'',recover:async()=>{},activate:async()=>({activatedAt:'synthetic'}),health:async()=>({activatedAt:null,counts:{},needsReview:false,exceptions:[]}),selfTest:async()=>{sends++;return {status:'accepted',messageId:'synthetic'};}};
+  const service={enqueue:async()=>'',settle:async()=>'',recover:async()=>{},recoverCancelledConsent:async()=>'',activate:async()=>({activatedAt:'synthetic'}),health:async()=>({activatedAt:null,counts:{},needsReview:false,exceptions:[]}),selfTest:async()=>{sends++;return {status:'accepted',messageId:'synthetic'};}};
   const router=createCallbackAlertsRouter(service),auth=router.stack[0].handle;
   let status=0,next=0;const res={status:(code:number)=>{status=code;return res;},json:()=>{}};
   auth({header:()=>undefined} as never,res as never,()=>{next++;});assert.equal(status,401);assert.equal(next,0);
