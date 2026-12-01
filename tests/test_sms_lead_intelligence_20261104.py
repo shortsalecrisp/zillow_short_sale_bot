@@ -59,3 +59,25 @@ def test_terminal_affirmations_require_a_delivered_closeout(monkeypatch):
         assert decision["lead_status"] == "H"
         assert not module._sms_is_reinforcing_decline_after_closeout(message, dict(row, history_json="[]"))
     assert not module._sms_is_reinforcing_decline_after_closeout("I most definitely will. Can you send me your website?", row)
+
+
+def test_exact_unresolved_replay_and_non_actionable_reaction(monkeypatch):
+    module, sheet, _ = _import_webhook_server(monkeypatch, sender_result=FakeSendResult())
+    phone = "5550101001"
+    inbound = "How long does this short sale take?"
+    outbox = sheet.spreadsheet.worksheet("sms_pending_sends")
+    entry = ["", "uncertain", "request", "first", phone, "Original", inbound] + [""] * 9 + ["inbound-queue", "2"]
+    outbox.rows[2] = entry
+    assert module._sms_has_unsettled_exact_reply(sheet, phone, 2, inbound)
+    assert not module._sms_has_unsettled_exact_reply(sheet, phone, 3, inbound)
+    assert not module._sms_has_unsettled_exact_reply(sheet, phone, 2, inbound + " Please call me.")
+    entry[1] = "sent"
+    assert not module._sms_has_unsettled_exact_reply(sheet, phone, 2, inbound)
+    outbound = "Let me know if I can help with anything—happy to connect whenever works for you!"
+    flattened = outbound.replace("anything—happy", "anythinghappy")
+    replay = f"Liked {flattened} to {flattened}"
+    context = {"history_json": json.dumps([{"role": "assistant", "text": outbound}])}
+    assert module._sms_is_reaction_to_last_outbound(replay, context)
+    assert not module._sms_is_reaction_to_last_outbound(replay + " STOP", context)
+    assert module._sms_is_self_directed_followup_courtesy("Thanks for reading out. I'll be sure to follow up")
+    assert not module._sms_is_self_directed_followup_courtesy("I'll follow up. Can you call tomorrow?")

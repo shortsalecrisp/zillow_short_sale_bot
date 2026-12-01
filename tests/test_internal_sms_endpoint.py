@@ -104,6 +104,13 @@ class FakeWorksheet:
     def row_values(self, row):
         return list(self.rows.get(row, []))
 
+    def findall(self, text, in_column):
+        return [types.SimpleNamespace(row=number) for number, row in self.rows.items()
+                if len(row) >= in_column and str(row[in_column - 1]) == text]
+
+    def batch_get(self, ranges):
+        return [[self.row_values(int(region.split(":")[0][1:]))] for region in ranges]
+
     def batch_update(self, data, value_input_option=None):
         self.batch_updates.append(
             {"data": data, "value_input_option": value_input_option}
@@ -165,6 +172,8 @@ class FakeWorksheet:
 class FakeWorkbook:
     def __init__(self, worksheets):
         self.worksheets = worksheets
+        for sheet in worksheets.values():
+            sheet.spreadsheet = self
 
     def worksheet(self, name):
         return self.worksheets[name]
@@ -303,6 +312,7 @@ def _import_webhook_server(monkeypatch, *, sender_result):
             "Sheet1": sheet1,
             "Replies": FakeWorksheet(),
             "sms_debug_log": FakeWorksheet(),
+            "sms_pending_sends": FakeWorksheet(),
             "sms_send_guard": FakeWorksheet(),
             "PendingQueue": FakeWorksheet(),
             "Initial SMS Queue": FakeWorksheet({1: INITIAL_SMS_QUEUE_HEADERS}),

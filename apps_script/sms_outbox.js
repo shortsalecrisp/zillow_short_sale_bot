@@ -2789,6 +2789,26 @@ function sendSmsInboundCompletenessHandoffV14_(inboundRow, reason) {
   } catch (_) {}
 }
 
+function isUnsettledExactSmsReply_(entry, phone, crmRow, inboundText) {
+  return ["send_started", "uncertain"].indexOf(String(entry[1] || "")) !== -1 &&
+    normalizePhone_(entry[4]) === phone && Number(entry[17]) === crmRow &&
+    Boolean(entry[16]) && normalizeWhitespace_(String(entry[6] || "")) === inboundText;
+}
+
+function hasUnsettledExactSmsReply_(rawPhone, crmRow, inboundText) {
+  const phone = normalizePhone_(rawPhone);
+  if (!phone || !crmRow) return false;
+  const sheet = getSmsSpreadsheet_().getSheetByName("sms_pending_sends");
+  const lastRow = sheet ? sheet.getLastRow() : 0;
+  if (lastRow < 2) return false;
+  return sheet.getRange(2, 5, lastRow - 1, 1)
+    .createTextFinder(phone).matchEntireCell(true).findAll()
+    .some(cell => isUnsettledExactSmsReply_(
+      sheet.getRange(cell.getRow(), 1, 1, SMS_PENDING_SEND_HEADERS_.length).getValues()[0],
+      phone, crmRow, normalizeWhitespace_(inboundText)
+    ));
+}
+
 function registerPendingSmsSendV10_(body, normalized, requestId, inboundQueueId) {
   var sourceMute = ownerMutedSmsResponseV28_(body && body.phone);
   if (sourceMute) return sourceMute;

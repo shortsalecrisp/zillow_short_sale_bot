@@ -27,6 +27,14 @@ export function smsHarness(overrides = {}, options = {}) {
   }
   vm.runInContext(`
     getSheet_=()=>({});
+    getSmsSpreadsheet_=()=>({getSheetByName:()=>({
+      getLastRow:()=>1+(options.pendingReplies||[]).length,
+      getRange:(row,col)=>col===5?{
+        createTextFinder:phone=>({matchEntireCell(){return this;},findAll(){
+          return (options.pendingReplies||[]).flatMap((entry,index)=>entry[4]===phone?[{getRow:()=>index+2}]:[]);
+        }})
+      }:{getValues:()=>[options.pendingReplies[row-2]]}
+    })});
     getSheetData_=()=>[{row:2,obj:{...state}}];
     findOrCreateRowByPhone_=()=>({row:2,rowObj:{...state}});
     updateRowFields_=(_s,_r,fields)=>Object.assign(state,fields);

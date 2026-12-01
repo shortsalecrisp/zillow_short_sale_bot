@@ -591,6 +591,14 @@ function handleIncomingSmsCore_(body) {
     row = rowInfo.row;
     rowObj = rowInfo.rowObj;
 
+    if (!isOptOutSignal_(inboundText) && hasUnsettledExactSmsReply_(phoneRaw, row, inboundText)) {
+      return {
+        ok: true, duplicate: true, should_reply: false, block_reply: true,
+        handoff_needed: false, needs_review: false,
+        reason: "Exact inbound replay held while original reply delivery is unresolved"
+      };
+    }
+
     const recoveringSameMessage = !!(
       recoveryRetry && messageId &&
       rowObj[HEADERS.last_message_id] && rowObj[HEADERS.last_message_id] === messageId
@@ -691,6 +699,14 @@ function handleIncomingSmsCore_(body) {
         handoff_needed: false,
         needs_review: false,
         reason: "Reaction-only artifact; no reply or owner alert needed"
+      };
+    }
+
+    if (isSelfDirectedFollowupCourtesy_(inboundText)) {
+      return {
+        ok: true, should_reply: false, block_reply: true,
+        handoff_needed: false, needs_review: false,
+        reason: "Agent said they will follow up; no scheduling reply needed"
       };
     }
 
@@ -4835,9 +4851,21 @@ function isSmsReactionToLastOutbound_(text, rowObj) {
     String(text || "").replace(/[\u2009\u200a\u200b\u200c\u200d\u2060\ufeff]/g, " ")
   );
   const flattened = raw.match(/^(liked|loved|emphasized|disliked|laughed at|questioned)\s+(.+)$/i);
-  if (!flattened || !lastOutbound) return false;
+  if (!flattened) return false;
   const payload = normalizeSmsReactionComparisonText_(flattened[2]);
-  return payload === lastOutbound || payload === lastOutbound + " to " + lastOutbound;
+  const compact = value => value.replace(/[^\p{L}\p{N}]/gu, "");
+  const repeated = compact(payload);
+  const history = getHistoryArray_(rowObj && rowObj[HEADERS.history_json]);
+  return [lastOutbound, ...history.filter(entry => entry && entry.role === "assistant")
+    .map(entry => normalizeSmsReactionComparisonText_(entry.text))].some(outbound => {
+    const key = compact(outbound);
+    return key.length >= 20 && repeated === key + "to" + key;
+  });
+}
+
+function isSelfDirectedFollowupCourtesy_(text) {
+  const value = normalizeWhitespace_(String(text || "").toLowerCase().replace(/[‘’]/g, "'"));
+  return /^(?:(?:thanks|thank you)(?: for (?:reaching|reading) out)?[,.! ]+)?(?:i'll|i will|we'll|we will) (?:be sure to )?follow up[.! ]*$/.test(value);
 }
 
 function isSelfDuplicateSmsReactionArtifact_(text) {

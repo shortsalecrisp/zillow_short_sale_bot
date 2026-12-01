@@ -5212,10 +5212,28 @@ def _sms_is_reaction_to_last_outbound(inbound_text: Any, row_obj: Dict[str, str]
         raw,
         re.IGNORECASE,
     )
-    if not flattened or not last_outbound:
+    if not flattened:
         return False
     payload = _sms_normalize_reaction_comparison_text(flattened.group(2))
-    return payload in {last_outbound, f"{last_outbound} to {last_outbound}"}
+    repeated = re.sub(r"[\W_]", "", payload)
+    assistant_texts = [last_outbound] + [
+        _sms_normalize_reaction_comparison_text(entry.get("text"))
+        for entry in _sms_history_array(row_obj.get("history_json"))
+        if isinstance(entry, dict) and entry.get("role") == "assistant"
+    ]
+    for outbound in assistant_texts:
+        key = re.sub(r"[\W_]", "", outbound)
+        if len(key) >= 20 and repeated == f"{key}to{key}":
+            return True
+    return False
+
+
+def _sms_is_self_directed_followup_courtesy(text: str) -> bool:
+    return bool(re.fullmatch(
+        r"(?:(?:thanks|thank you)(?: for (?:reaching|reading) out)?[,.! ]+)?"
+        r"(?:i'll|i will|we'll|we will) (?:be sure to )?follow up[.! ]*",
+        _sms_normalize_whitespace(text).lower().replace("’", "'").replace("‘", "'"),
+    ))
 
 
 def _sms_is_image_reaction_only(value: Any) -> bool:
@@ -9202,6 +9220,31 @@ def _sms_handle_manual_reply_sent(body: Dict[str, Any], request_id: str) -> Dict
     return result
 
 
+def _sms_is_unsettled_exact_reply(
+    entry: List[str], phone: str, crm_row: int, inbound_text: str,
+) -> bool:
+    return (
+        len(entry) >= 18 and entry[1] in {"send_started", "uncertain"}
+        and _sms_normalize_phone(entry[4]) == phone and str(entry[17]) == str(crm_row)
+        and bool(entry[16]) and _sms_normalize_whitespace(entry[6]) == inbound_text
+    )
+
+
+def _sms_has_unsettled_exact_reply(ws: Any, raw_phone: str, crm_row: int, inbound_text: str) -> bool:
+    phone = _sms_normalize_phone(raw_phone)
+    if not phone or not crm_row:
+        return False
+    workbook = ws.spreadsheet
+    pending = _retry_gspread_call("open pending SMS receipts", lambda: workbook.worksheet("sms_pending_sends"))
+    matches = _retry_gspread_call("locate pending SMS receipts", lambda: pending.findall(phone, in_column=5))
+    if not matches:
+        return False
+    ranges = [f"A{cell.row}:S{cell.row}" for cell in matches]
+    entries = _retry_gspread_call("read matching SMS receipts", lambda: pending.batch_get(ranges))
+    return any(_sms_is_unsettled_exact_reply(record, phone, crm_row, inbound_text)
+               for group in entries for record in group)
+
+
 def _sms_handle_incoming(body: Dict[str, Any], request_id: str) -> Dict[str, Any]:
     phone_raw = str(body.get("phone") or body.get("p") or "").strip()
     inbound_text = _sms_normalize_whitespace(body.get("message") or "")
@@ -9234,6 +9277,13 @@ def _sms_handle_incoming(body: Dict[str, Any], request_id: str) -> Dict[str, Any
     ws, headers, rows = _sms_read_leads_sheet()
     row_idx, row_obj = _sms_find_or_create_row_by_phone(ws, headers, rows, phone_raw)
 
+    if not _sms_is_opt_out(inbound_text) and _sms_has_unsettled_exact_reply(ws, phone_raw, row_idx, inbound_text):
+        return _sms_normalize_tasker_payload({
+            "ok": True, "duplicate": True, "should_reply": False, "block_reply": True,
+            "handoff_needed": False, "needs_review": False,
+            "reason": "Exact inbound replay held while original reply delivery is unresolved",
+        })
+
     if (_sms_is_reaction_to_last_outbound(inbound_text, row_obj)
             or _sms_is_self_duplicate_reaction_artifact(inbound_text)
             or _sms_is_image_reaction_only(inbound_text)
@@ -9258,6 +9308,13 @@ def _sms_handle_incoming(body: Dict[str, Any], request_id: str) -> Dict[str, Any
             },
         )
         return result
+
+    if _sms_is_self_directed_followup_courtesy(inbound_text):
+        return _sms_normalize_tasker_payload({
+            "ok": True, "should_reply": False, "block_reply": True,
+            "handoff_needed": False, "needs_review": False,
+            "reason": "Agent said they will follow up; no scheduling reply needed",
+        })
 
     if message_id and str(row_obj.get("last_message_id") or "").strip() == message_id:
         return _sms_normalize_tasker_payload(

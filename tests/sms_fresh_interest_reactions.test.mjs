@@ -6,6 +6,36 @@ const buyerInquiry = 'I am thinking about deals where maybe I am the buyer and n
 const feeAnswer = "There's no cost to you or the seller, and I don't take anything from your commission. I charge a flat fee to the buyer at closing, only if the deal closes.";
 const timelineQuestion = 'How long does a short sale take?';
 
+test('unresolved exact reply stops a new decision and leaves opt-outs and other replies eligible', () => {
+  const pending = status => ['', status, 'request', 'earlier', '2025550101', 'Earlier reply',
+    timelineQuestion,'','','','','','','','','','original-queue',2];
+  for (const status of ['send_started', 'uncertain']) {
+    const h = smsHarness({}, {pendingReplies:[pending(status)]});
+    const result = h.incoming(timelineQuestion, {messageId:'replayed-inbound'});
+    assert.equal(result.block_reply, true);
+    assert.equal(result.should_reply, false);
+    assert.equal(result.handoff_needed, false);
+    assert.match(result.reason, /original reply delivery is unresolved/);
+    assert.equal(h.state.last_message_id, undefined);
+    assert.equal(h.incoming('STOP').should_reply, false);
+    assert.equal(h.state.mailshake_status, 'R');
+  }
+  assert.equal(smsHarness({}, {pendingReplies:[pending('failed')]}).incoming(timelineQuestion).should_reply, true);
+});
+
+test('malformed doubled reaction to older outbound and self-follow-up courtesy stay silent', () => {
+  const outbound = "Hey, just wanted to follow up on my message from earlier. Let me know if I can help with anything—happy to connect whenever works for you!";
+  const flattened = outbound.replace('anything—happy','anythinghappy');
+  const h = smsHarness({last_outbound_text: 'A newer sent message', history_json: JSON.stringify([
+    {role: 'assistant', text: outbound, receipt_id: 'older-receipt'}
+  ])});
+  const reaction = `Liked ${flattened} to ${flattened}`;
+  assert.equal(h.incoming(reaction).reaction, true);
+  assert.equal(h.incoming("Thanks for reading out. I'll be sure to follow up").should_reply, false);
+  assert.equal(h.evaluate(`isSmsReactionToLastOutbound_(${JSON.stringify(reaction + ' Can you call me tomorrow?')},state)`), false);
+  assert.equal(h.evaluate(`isSelfDirectedFollowupCourtesy_("I'll follow up. Can you call tomorrow?")`), false);
+});
+
 function waitingAnswer() {
   const h = smsHarness({last_outbound_text: feeAnswer, history_json: JSON.stringify([
     {role: 'assistant', text: feeAnswer, receipt_id: 'prior-delivered-answer'}
