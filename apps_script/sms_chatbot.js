@@ -536,7 +536,8 @@ function handleIncomingSmsCore_(body) {
   const sourceMute = ownerMutedSmsResponseV28_(body && body.phone);
   if (sourceMute) return sourceMute;
   const phoneRaw = String(body.phone || "").trim();
-  const inboundText = normalizeWhitespace_(String(body.message || ""));
+  const transportText = normalizeWhitespace_(String(body.message || ""));
+  const inboundText = extractSmsReactionSuffix_(transportText) || transportText;
   const messageId = String(body.message_id || "");
   const receivedAt = body.received_at || new Date().toISOString();
   const recoveryRetry = body && body.recovery_retry === true;
@@ -591,7 +592,7 @@ function handleIncomingSmsCore_(body) {
     row = rowInfo.row;
     rowObj = rowInfo.rowObj;
 
-    if (!isOptOutSignal_(inboundText) && hasUnsettledExactSmsReply_(phoneRaw, row, inboundText)) {
+    if (!isOptOutSignal_(inboundText) && hasUnsettledExactSmsReply_(phoneRaw, row, transportText)) {
       return {
         ok: true, duplicate: true, should_reply: false, block_reply: true,
         handoff_needed: false, needs_review: false,

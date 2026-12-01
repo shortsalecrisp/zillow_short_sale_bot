@@ -2789,6 +2789,23 @@ function sendSmsInboundCompletenessHandoffV14_(inboundRow, reason) {
   } catch (_) {}
 }
 
+function extractSmsReactionSuffix_(text) {
+  const match = /^(?:liked|loved|emphasized|disliked|laughed at|questioned)\s+(.+)$/i.exec(text);
+  if (!match) return "";
+  const payload = match[1];
+  for (const separator of payload.matchAll(/\s+to\s+/gi)) {
+    const first = payload.slice(0, separator.index);
+    const rest = payload.slice(separator.index + separator[0].length);
+    if (first.length < 20 || first.trim().split(/\s+/).length < 4 ||
+        !rest.toLowerCase().startsWith(first.toLowerCase())) continue;
+    const tail = rest.slice(first.length);
+    // Sentence punctuation on the duplicated block establishes the boundary
+    // between the quoted reaction and independent user-authored text.
+    if (/[.!?]["”]?$/.test(first) && /^\s+\S/.test(tail)) return tail.trim();
+  }
+  return "";
+}
+
 function isUnsettledExactSmsReply_(entry, phone, crmRow, inboundText) {
   return ["send_started", "uncertain"].indexOf(String(entry[1] || "")) !== -1 &&
     normalizePhone_(entry[4]) === phone && Number(entry[17]) === crmRow &&
@@ -3584,7 +3601,8 @@ function getPendingSmsStaleReason_(outboxRow, decisionCapture, lockedPendingRows
   if (sourceMuteReason) return sourceMuteReason;
   if (isOwnerVideoProbeRowV20_(outboxRow)) return ownerVideoProbeStaleReasonV20_(outboxRow, false);
   var phone = normalizePhone_(outboxRow[4]);
-  var inboundText = normalizePendingSmsInboundText_(outboxRow[6]);
+  var transportText = normalizeWhitespace_(String(outboxRow[6] || ""));
+  var inboundText = normalizePendingSmsInboundText_(extractSmsReactionSuffix_(transportText) || transportText);
   var replyText = normalizePendingSmsInboundText_(outboxRow[5]);
   var messageId = String(outboxRow[3] || "");
   var videoMetadata = parseVideoFollowupMetadataV19_(outboxRow);

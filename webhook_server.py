@@ -5236,6 +5236,22 @@ def _sms_is_self_directed_followup_courtesy(text: str) -> bool:
     ))
 
 
+def _sms_extract_reaction_suffix(text: str) -> str:
+    match = re.match(r"^(?:liked|loved|emphasized|disliked|laughed at|questioned)\s+(.+)$", text, re.I)
+    if not match:
+        return ""
+    payload = match.group(1)
+    for separator in re.finditer(r"\s+to\s+", payload, re.I):
+        first = payload[:separator.start()]
+        rest = payload[separator.end():]
+        if len(first) < 20 or len(first.split()) < 4 or not rest.lower().startswith(first.lower()):
+            continue
+        tail = rest[len(first):]
+        if re.search(r'[.!?]["”]?$', first) and re.match(r"\s+\S", tail):
+            return tail.strip()
+    return ""
+
+
 def _sms_is_image_reaction_only(value: Any) -> bool:
     text = _sms_normalize_whitespace(value).lower()
     return bool(re.fullmatch(
@@ -9247,7 +9263,8 @@ def _sms_has_unsettled_exact_reply(ws: Any, raw_phone: str, crm_row: int, inboun
 
 def _sms_handle_incoming(body: Dict[str, Any], request_id: str) -> Dict[str, Any]:
     phone_raw = str(body.get("phone") or body.get("p") or "").strip()
-    inbound_text = _sms_normalize_whitespace(body.get("message") or "")
+    transport_text = _sms_normalize_whitespace(body.get("message") or "")
+    inbound_text = _sms_extract_reaction_suffix(transport_text) or transport_text
     message_id = str(body.get("message_id") or "")
     received_at = str(body.get("received_at") or datetime.now(timezone.utc).isoformat())
     if not phone_raw or not inbound_text:
@@ -9277,7 +9294,7 @@ def _sms_handle_incoming(body: Dict[str, Any], request_id: str) -> Dict[str, Any
     ws, headers, rows = _sms_read_leads_sheet()
     row_idx, row_obj = _sms_find_or_create_row_by_phone(ws, headers, rows, phone_raw)
 
-    if not _sms_is_opt_out(inbound_text) and _sms_has_unsettled_exact_reply(ws, phone_raw, row_idx, inbound_text):
+    if not _sms_is_opt_out(inbound_text) and _sms_has_unsettled_exact_reply(ws, phone_raw, row_idx, transport_text):
         return _sms_normalize_tasker_payload({
             "ok": True, "duplicate": True, "should_reply": False, "block_reply": True,
             "handoff_needed": False, "needs_review": False,

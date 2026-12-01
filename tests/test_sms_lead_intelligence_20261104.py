@@ -79,5 +79,7 @@ def test_exact_unresolved_replay_and_non_actionable_reaction(monkeypatch):
     context = {"history_json": json.dumps([{"role": "assistant", "text": outbound}])}
     assert module._sms_is_reaction_to_last_outbound(replay, context)
     assert not module._sms_is_reaction_to_last_outbound(replay + " STOP", context)
+    assert module._sms_extract_reaction_suffix(replay + " STOP") == "STOP"
+    assert module._sms_extract_reaction_suffix(replay + " Can you call tomorrow?") == "Can you call tomorrow?"
     assert module._sms_is_self_directed_followup_courtesy("Thanks for reading out. I'll be sure to follow up")
     assert not module._sms_is_self_directed_followup_courtesy("I'll follow up. Can you call tomorrow?")

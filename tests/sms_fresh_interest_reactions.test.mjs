@@ -32,6 +32,16 @@ test('malformed doubled reaction to older outbound and self-follow-up courtesy s
   const reaction = `Liked ${flattened} to ${flattened}`;
   assert.equal(h.incoming(reaction).reaction, true);
   assert.equal(h.incoming("Thanks for reading out. I'll be sure to follow up").should_reply, false);
+  const noHistory = smsHarness();
+  assert.equal(noHistory.incoming(reaction + " Thanks for reading out. I'll be sure to follow up").should_reply, false);
+  assert.equal(smsHarness().incoming(reaction + ' STOP').should_reply, false);
+  const questionHarness = smsHarness();
+  const combined = reaction + ' ' + timelineQuestion;
+  const reply = questionHarness.incoming(combined, {deliver:false,messageId:'combined'});
+  assert.equal(reply.should_reply, true);
+  assert.equal(questionHarness.evaluate(`getPendingSmsStaleReason_(${JSON.stringify(
+    ['', 'queued', 'new-request', 'combined', questionHarness.state.phone, reply.reply_text, combined]
+  )})`), '');
   assert.equal(h.evaluate(`isSmsReactionToLastOutbound_(${JSON.stringify(reaction + ' Can you call me tomorrow?')},state)`), false);
   assert.equal(h.evaluate(`isSelfDirectedFollowupCourtesy_("I'll follow up. Can you call tomorrow?")`), false);
 });
