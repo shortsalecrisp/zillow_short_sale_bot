@@ -273,8 +273,11 @@ def journal_write(token, sid, run_id, automation, phase, artifact):
     return digest
 
 
-def terminal(initial, snapshot, resolutions=None):
+def terminal(initial, snapshot, resolutions=None, initial_reviews=None):
     """The server derives every outcome from fresh evidence, never caller green flags."""
+    if initial_reviews is not None:
+        from verifier_initial_review import apply
+        snapshot = apply(snapshot, initial_reviews)
     frozen = initial['frozen']
     live = meaningful(snapshot['tables']['Sheet1']['values'])
     mapped = []
@@ -302,6 +305,16 @@ def terminal(initial, snapshot, resolutions=None):
             active = next((r for r in row['requests'] if r['status'] in ACTIVE), None)
             if active:
                 item.update(outcome='pending_request', request_id=active['request_id'])
+            elif disposition in {'never_attempted_initial_review', 'corrected_phone_initial_review'}:
+                window = row['recipient_window']
+                if row['initial_review_complete'] and window['status'] == 'closed':
+                    item.update(outcome='deferred_local_hours', reason='verified_recipient_local_hours_closed',
+                                evidence=window['source'], retry_after=window['next_open_at'])
+                else:
+                    item.update(outcome='blocked', blocker_type='tool',
+                        reason='eligible_initial_not_submitted' if row['initial_review_complete'] else 'initial_review_required',
+                        next_action='Execute one guarded initial after fresh controls; require actual sent proof' if row['initial_review_complete']
+                        else 'Supply fresh exact-row listing, contact and recipient-zone research via --initial-reviews; generic review is not a safety blocker')
             else:
                 item.update(outcome='blocked', blocker_type='safety',
                             reason='Native terminal gate requires verifier disposition: '+disposition)
@@ -361,7 +374,10 @@ def handle(token, sid, payload):
         if not 0 <= age <= 5400:
             raise ValueError('initial_run_capture_stale')
         snap, _ = capture(token, sid, initial['frozen'])
-        result = terminal(initial, snap, payload.get('contact_resolutions'))
+        result = terminal(initial, snap, payload.get('contact_resolutions'), payload.get('initial_reviews'))
+        if payload.get('initial_reviews') is not None:
+            from verifier_initial_review import apply
+            snap = apply(snap, payload['initial_reviews'])
         result['snapshot'] = snap
         result['run_receipt_id'] = run_id
         result['automation_id'] = automation
