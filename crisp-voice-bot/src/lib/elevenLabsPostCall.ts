@@ -19,7 +19,7 @@ import { buildVoicePerformanceLog } from "./elevenLabsPerformanceLog";
 import { isExplicitServiceRefusalText } from "./elevenLabsServiceRefusal";
 import { hasClearLiveTransferConsent, isMisfiredLiveTransferRequest } from "./elevenLabsTransferConsent";
 import { looksLikeCallEndingRequest, looksLikeDoNotCall } from "./elevenLabsDoNotCall";
-import { hasTerminalGoogleCallAssistUnavailable, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedPersonalVoicemailGreeting, isRecordingOrScreeningArtifact, isScreeningNameEcho } from "./elevenLabsRecordingState";
+import { hasTerminalGoogleCallAssistUnavailable, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedPersonalVoicemailGreeting, isCompletedRecordedMailboxGreeting, isRecordingOrScreeningArtifact, isScreeningNameEcho } from "./elevenLabsRecordingState";
 import { requestInfoEmailApproval } from "./requestInfoEmailApproval";
 import { postSheetUpdate, requestVoiceQueueRefill } from "./sheetUpdateClient";
 import { updateVoiceLeadRow } from "./updateVoiceLeadRow";
@@ -40,6 +40,7 @@ type PostCallOptions = {
 type ElevenLabsTranscriptItem = {
   role?: string;
   message?: string;
+  agent_metadata?: { workflow_node_id?: string };
   time_in_call_secs?: number | null;
   start_time_in_call_secs?: number | null;
   start_time_secs?: number | null;
@@ -1453,7 +1454,7 @@ export function shouldTreatAsWrongListingContact(conversation: ElevenLabsConvers
 
 export function shouldTreatAsVoicemail(conversation: ElevenLabsConversation): boolean {
   if (hasTerminalVoicemailManagementMenu(conversation.transcript ?? [])) return true;
-  if (userMessages(conversation).some(message => isRecordedNoVoicemailGreeting(message) || isCompletedPersonalVoicemailGreeting(message))) {
+  if (userMessages(conversation).some(isCompletedRecordedMailboxGreeting)) {
     // A later genuine human supersedes the recording, but never erase an actual delivered message.
     if (!isRecordingOrScreeningArtifact(conversation.transcript ?? []) && !usedVoicemailDetectionTool(conversation)) return false;
     return true;
@@ -1652,7 +1653,8 @@ export function getAuthoritativeTerminalCallResult(
 function getVoicemailDetectionMessage(conversation: ElevenLabsConversation): string {
   for (const item of conversation.transcript ?? []) {
     for (const toolResult of item.tool_results ?? []) {
-      if (toolResult.tool_name !== "voicemail_detection") {
+      if (toolResult.tool_name !== "voicemail_detection" || toolResult.is_error === true || toolResult.is_blocked === true ||
+          /^(?:failed|error|cancelled|canceled|interrupted|blocked)$/i.test(String(toolResult.result?.status ?? ""))) {
         continue;
       }
 
@@ -1666,7 +1668,9 @@ function getVoicemailDetectionMessage(conversation: ElevenLabsConversation): str
 
       if (typeof toolResult.result_value === "string" && toolResult.result_value.trim()) {
         try {
-          const parsed = JSON.parse(toolResult.result_value) as { voicemail_message?: unknown };
+          const parsed = JSON.parse(toolResult.result_value) as { voicemail_message?: unknown; status?: unknown; result_type?: unknown };
+          if (/^(?:failed|error|cancelled|canceled|interrupted|blocked)$/i.test(String(parsed.status ?? "")) ||
+              /(?:failed|failure|error|interrupted|blocked)/i.test(String(parsed.result_type ?? ""))) continue;
           if (typeof parsed.voicemail_message === "string" && parsed.voicemail_message.trim()) {
             return parsed.voicemail_message.trim();
           }
@@ -1705,6 +1709,12 @@ function hasDeliveredVoicemailMessage(conversation: ElevenLabsConversation): boo
   if (getVoicemailDetectionMessage(conversation)) {
     return true;
   }
+
+  // Native tool attempts and their intended speech are not completion receipts.
+  if ((conversation.transcript ?? []).some(item =>
+      item.agent_metadata?.workflow_node_id === "first_attempt_voicemail" ||
+      item.tool_calls?.some(call => (call.tool_name ?? call.name) === "voicemail_detection") ||
+      item.tool_results?.some(result => result.tool_name === "voicemail_detection"))) return false;
 
   const assistantText = normalizeText(assistantMessages(conversation).join(" "));
 

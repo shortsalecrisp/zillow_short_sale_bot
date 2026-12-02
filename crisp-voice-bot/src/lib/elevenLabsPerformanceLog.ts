@@ -1,6 +1,6 @@
 import type { CallMetadata } from "../types";
 import { isOrganizationServiceGreeting, matchesReviewedFirstName } from "./elevenLabsContactIdentity";
-import { hasTerminalGoogleCallAssistUnavailable, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedPersonalVoicemailGreeting, isRepeatedPhoneMenuFragment, isScreeningNameEcho } from "./elevenLabsRecordingState";
+import { hasTerminalGoogleCallAssistUnavailable, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedRecordedMailboxGreeting, isRepeatedPhoneMenuFragment, isScreeningNameEcho } from "./elevenLabsRecordingState";
 import {
   hasCallbackOrLaterSignal,
   hasClearLiveTransferConsent,
@@ -131,7 +131,7 @@ type AutomatedContact = "voicemail" | "screening" | "ivr";
 function automatedContactType(message: string): AutomatedContact | null {
   const text = normalizeText(message);
   if (isClippedScreeningInstruction(message)) return "screening";
-  if (isRecordedNoVoicemailGreeting(message) || isCompletedPersonalVoicemailGreeting(message)) return "voicemail";
+  if (isCompletedRecordedMailboxGreeting(message)) return "voicemail";
   if (/\b(?:call assist|google (?:call )?screening|automated (?:call )?screener)\b/.test(text)) return "screening";
   if (/\b(?:press|dial) (?:one|two|three|four|five|six|seven|eight|nine|zero|[0-9])\b/.test(text) ||
       /\bif you know (?:your )?party'?s extension\b/.test(text)) return "ivr";

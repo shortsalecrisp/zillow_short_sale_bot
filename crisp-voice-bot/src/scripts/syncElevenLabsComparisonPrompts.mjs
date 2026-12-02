@@ -16,6 +16,7 @@ import {applyTerminalOpeningRepair,terminalOpeningProtectedHashes} from './eleve
 import {applyNumberLoopRepair,loopProtectedHashes} from './elevenLabsNumberLoopRepair.mjs';
 import {prepareMailboxReleaseCandidate,mailboxProtectedHashes} from './elevenLabsMailboxDispatchRepair.mjs';
 import {applyMailboxCompletionRepair,mailboxCompletionProtectedHashes} from './elevenLabsMailboxCompletionRepair.mjs';
+import {applyRecordingPrecedenceRepair,recordingPrecedenceProtectedHashes} from './elevenLabsRecordingPrecedenceRepair.mjs';
 export { comparisonBody, digest };
 function contactProtectedHashes(agent) {
   const config = structuredClone(agent.conversation_config);
@@ -83,12 +84,12 @@ export function assertComparison(control, test) {
   }
 }
 
-export async function syncComparisonPrompts({ apiKey, agentId, branches, promptPath, receiptDir, apply = false, repairAcceptedTransfer = false, repairSharedBusinessPrompt = false, repairNoVoicemail = false, repairConversationRecovery = false, repairScreeningRecovery = false, repairAiVoicemail = false, repairSilentRecording = false, repairLiveFlow = false, repairTerminalOpening = false, repairNumberLoop = false, repairMailboxDispatch = false, repairMailboxCompletion = false, holdAudio,
+export async function syncComparisonPrompts({ apiKey, agentId, branches, promptPath, receiptDir, apply = false, repairAcceptedTransfer = false, repairSharedBusinessPrompt = false, repairNoVoicemail = false, repairConversationRecovery = false, repairScreeningRecovery = false, repairAiVoicemail = false, repairSilentRecording = false, repairLiveFlow = false, repairTerminalOpening = false, repairNumberLoop = false, repairMailboxDispatch = false, repairMailboxCompletion = false, repairRecordingPrecedence = false, holdAudio,
   contactToolReplacements, contactToolMapHash, verifyContactTools }, fetcher = fetch) {
   if (!apiKey || !/^agent_[a-z0-9]+$/.test(agentId ?? '') || branches?.length !== 2
     || new Set(branches.map(b => b.id)).size !== 2 || !receiptDir) throw new Error('Two explicit reviewed branches required');
-  if ([repairMailboxCompletion, repairMailboxDispatch, repairNumberLoop, repairTerminalOpening, repairLiveFlow, repairSilentRecording, repairAiVoicemail, repairScreeningRecovery, repairConversationRecovery, repairAcceptedTransfer, repairSharedBusinessPrompt, repairNoVoicemail, Boolean(holdAudio), Boolean(contactToolReplacements)].filter(Boolean).length > 1) throw new Error('One reviewed release profile at a time');
-  const productionRelease = repairMailboxCompletion || repairMailboxDispatch || repairTerminalOpening || repairNumberLoop;
+  if ([repairRecordingPrecedence, repairMailboxCompletion, repairMailboxDispatch, repairNumberLoop, repairTerminalOpening, repairLiveFlow, repairSilentRecording, repairAiVoicemail, repairScreeningRecovery, repairConversationRecovery, repairAcceptedTransfer, repairSharedBusinessPrompt, repairNoVoicemail, Boolean(holdAudio), Boolean(contactToolReplacements)].filter(Boolean).length > 1) throw new Error('One reviewed release profile at a time');
+  const productionRelease = repairRecordingPrecedence || repairMailboxCompletion || repairMailboxDispatch || repairTerminalOpening || repairNumberLoop;
   if (productionRelease && (agentId !== 'agent_9901kpkhs1cmfgj8w9vm199nc92j' ||
     branches[0].id !== 'agtbrch_1101kpkhs3b4eg5v0q8ppq4hayks' || branches[1].id !== 'agtbrch_8401m3n23qvbewvtr9kfzx7nw4gv')) {
     throw new Error('Production repair requires the reviewed inactive Flash branch first, then active v4');
@@ -97,7 +98,7 @@ export async function syncComparisonPrompts({ apiKey, agentId, branches, promptP
   if (contactRelease && (!/^[a-f0-9]{64}$/.test(contactToolMapHash ?? '') || typeof verifyContactTools !== 'function')) {
     throw new Error('Verified contact-tool map and fresh resource verifier required');
   }
-  const managedRelease = repairMailboxCompletion || repairMailboxDispatch || repairNumberLoop || repairTerminalOpening || repairLiveFlow || repairSilentRecording || repairAiVoicemail || repairScreeningRecovery || repairConversationRecovery || repairAcceptedTransfer || repairSharedBusinessPrompt || repairNoVoicemail || Boolean(holdAudio) || contactRelease;
+  const managedRelease = repairRecordingPrecedence || repairMailboxCompletion || repairMailboxDispatch || repairNumberLoop || repairTerminalOpening || repairLiveFlow || repairSilentRecording || repairAiVoicemail || repairScreeningRecovery || repairConversationRecovery || repairAcceptedTransfer || repairSharedBusinessPrompt || repairNoVoicemail || Boolean(holdAudio) || contactRelease;
   const endpoint = `https://api.elevenlabs.io/v1/convai/agents/${agentId}`;
   const get = async url => {
     const r = await fetcher(url, { method: 'GET', headers: { 'xi-api-key': apiKey }, signal: AbortSignal.timeout(45000) });
@@ -116,7 +117,7 @@ export async function syncComparisonPrompts({ apiKey, agentId, branches, promptP
     }
   };
   const prompt = extractPrompt(await readFile(promptPath, 'utf8'));
-  const protectedForRelease = repairMailboxCompletion ? mailboxCompletionProtectedHashes : repairMailboxDispatch ? mailboxProtectedHashes : repairNumberLoop ? loopProtectedHashes : repairTerminalOpening ? terminalOpeningProtectedHashes : repairLiveFlow ? liveFlowProtectedHashes : repairSilentRecording ? silentRecordingProtectedHashes : repairAiVoicemail ? aiVoicemailProtectedHashes : repairScreeningRecovery ? screeningRecoveryProtectedHashes : repairConversationRecovery ? recoveryProtectedHashes : repairNoVoicemail ? noVoicemailProtectedHashes : repairSharedBusinessPrompt ? sharedBusinessPromptProtectedHashes : contactRelease ? contactProtectedHashes : holdAudio ? a => holdAudioProtectedHashes(a, holdAudio.id) : repairAcceptedTransfer ? transferProtectedHashes : protectedHashes;
+  const protectedForRelease = repairRecordingPrecedence ? recordingPrecedenceProtectedHashes : repairMailboxCompletion ? mailboxCompletionProtectedHashes : repairMailboxDispatch ? mailboxProtectedHashes : repairNumberLoop ? loopProtectedHashes : repairTerminalOpening ? terminalOpeningProtectedHashes : repairLiveFlow ? liveFlowProtectedHashes : repairSilentRecording ? silentRecordingProtectedHashes : repairAiVoicemail ? aiVoicemailProtectedHashes : repairScreeningRecovery ? screeningRecoveryProtectedHashes : repairConversationRecovery ? recoveryProtectedHashes : repairNoVoicemail ? noVoicemailProtectedHashes : repairSharedBusinessPrompt ? sharedBusinessPromptProtectedHashes : contactRelease ? contactProtectedHashes : holdAudio ? a => holdAudioProtectedHashes(a, holdAudio.id) : repairAcceptedTransfer ? transferProtectedHashes : protectedHashes;
   const verifyAudioTool = async () => {
     if (!holdAudio || !/^tool_[a-z0-9]+$/.test(holdAudio.id ?? '') || holdAudio.id === AVAILABILITY_TOOL_ID
       || !/^[a-f0-9]{64}$/.test(holdAudio.sourceHash ?? '') || !/^[a-f0-9]{64}$/.test(holdAudio.candidateHash ?? '')) throw new Error('Exact reviewed shared audio-tool clone required');
@@ -140,7 +141,7 @@ export async function syncComparisonPrompts({ apiKey, agentId, branches, promptP
     before.push(agent);
   }
   const candidates = before.map(agent => {
-    const result = repairMailboxCompletion ? applyMailboxCompletionRepair(agent,prompt) : repairMailboxDispatch ? prepareMailboxReleaseCandidate(agent,prompt) : repairNumberLoop ? applyNumberLoopRepair(agent,prompt) : repairTerminalOpening ? applyTerminalOpeningRepair(agent,prompt) : repairLiveFlow ? applyLiveFlowRepair(agent,prompt) : repairSilentRecording ? applySilentRecordingExit(agent,prompt) : repairAiVoicemail ? applyAiVoicemailRepair(agent,prompt) : repairScreeningRecovery ? applyScreeningRecovery(agent,prompt) : repairConversationRecovery ? applyConversationRecovery(agent,prompt) : repairNoVoicemail ? applyNoVoicemailWorkflow(agent, prompt) : repairSharedBusinessPrompt ? applySharedBusinessPrompt(agent, prompt) : contactRelease ? replaceContactBindings(agent, contactToolReplacements)
+    const result = repairRecordingPrecedence ? applyRecordingPrecedenceRepair(agent,prompt) : repairMailboxCompletion ? applyMailboxCompletionRepair(agent,prompt) : repairMailboxDispatch ? prepareMailboxReleaseCandidate(agent,prompt) : repairNumberLoop ? applyNumberLoopRepair(agent,prompt) : repairTerminalOpening ? applyTerminalOpeningRepair(agent,prompt) : repairLiveFlow ? applyLiveFlowRepair(agent,prompt) : repairSilentRecording ? applySilentRecordingExit(agent,prompt) : repairAiVoicemail ? applyAiVoicemailRepair(agent,prompt) : repairScreeningRecovery ? applyScreeningRecovery(agent,prompt) : repairConversationRecovery ? applyConversationRecovery(agent,prompt) : repairNoVoicemail ? applyNoVoicemailWorkflow(agent, prompt) : repairSharedBusinessPrompt ? applySharedBusinessPrompt(agent, prompt) : contactRelease ? replaceContactBindings(agent, contactToolReplacements)
       : holdAudio ? applyTransferHoldAudio(agent, holdAudio.id) : repairAcceptedTransfer ? applyAcceptedTransferWorkflow(agent) : structuredClone(agent);
     if (managedRelease && !contactRelease && !repairSharedBusinessPrompt && result.conversation_config.agent.prompt.prompt !== prompt) {
       throw new Error('Managed transfer repair must preserve the existing business prompt');
@@ -150,7 +151,7 @@ export async function syncComparisonPrompts({ apiKey, agentId, branches, promptP
   });
   assertComparison(...candidates);
   const plan = { agentId, branches, promptHash: sha256(prompt), protected: before.map(protectedForRelease),
-    ...(managedRelease ? { release: repairMailboxCompletion ? 'v4-production-mailbox-completion-r32' : repairMailboxDispatch ? 'v4-production-mailbox-dispatch-r31' : repairNumberLoop ? 'v4-production-number-loop-r30' : repairTerminalOpening ? 'v4-production-terminal-opening-r29' : repairLiveFlow ? 'unscreened-opening-and-native-silent-ending-r26' : repairSilentRecording ? 'second-attempt-silent-exit-r24' : repairAiVoicemail ? 'ai-status-and-second-attempt-recording-r22' : repairScreeningRecovery ? 'screening-listener-and-recording-r21' : repairConversationRecovery ? 'confirmed-state-and-missing-handoff-r19' : repairNoVoicemail ? 'recorded-no-voicemail-r17' : repairSharedBusinessPrompt ? 'shared-business-prompt-r14' : contactRelease ? 'recorded-voicemail-contact-guard-r12' : holdAudio ? 'transfer-hold-audio-v1' : 'accepted-transfer-v1',
+    ...(managedRelease ? { release: repairRecordingPrecedence ? 'v4-production-recording-precedence-r33' : repairMailboxCompletion ? 'v4-production-mailbox-completion-r32' : repairMailboxDispatch ? 'v4-production-mailbox-dispatch-r31' : repairNumberLoop ? 'v4-production-number-loop-r30' : repairTerminalOpening ? 'v4-production-terminal-opening-r29' : repairLiveFlow ? 'unscreened-opening-and-native-silent-ending-r26' : repairSilentRecording ? 'second-attempt-silent-exit-r24' : repairAiVoicemail ? 'ai-status-and-second-attempt-recording-r22' : repairScreeningRecovery ? 'screening-listener-and-recording-r21' : repairConversationRecovery ? 'confirmed-state-and-missing-handoff-r19' : repairNoVoicemail ? 'recorded-no-voicemail-r17' : repairSharedBusinessPrompt ? 'shared-business-prompt-r14' : contactRelease ? 'recorded-voicemail-contact-guard-r12' : holdAudio ? 'transfer-hold-audio-v1' : 'accepted-transfer-v1',
       ...(productionRelease ? { mode: 'v4_production', trafficPercent: [0, 100] } : {}),
       ...(holdAudio ? { holdAudio } : {}), ...(contactRelease ? { contactToolMapHash } : {}), beforeBodies: before.map(a => digest(comparisonBody(a))) } : {}),
     sharedHash: digest(comparisonBody(candidates[0])), workflowHash: digest(comparisonBody(candidates[0]).workflow) };
@@ -250,6 +251,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     repairTerminalOpening: args.includes('--repair-terminal-opening'),
     repairMailboxDispatch: args.includes('--repair-mailbox-dispatch'),
     repairMailboxCompletion: args.includes('--repair-mailbox-completion'),
+    repairRecordingPrecedence: args.includes('--repair-recording-precedence'),
     holdAudio: args.includes('--hold-audio-tool-id') ? { id: at('--hold-audio-tool-id'), sourceHash: at('--hold-audio-source-hash'),
       candidateHash: at('--hold-audio-tool-hash') } : undefined })
     .then(receipt => console.log(JSON.stringify(receipt)))

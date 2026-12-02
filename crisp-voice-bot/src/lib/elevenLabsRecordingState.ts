@@ -88,14 +88,35 @@ export function isRecordedNoVoicemailGreeting(message: string): boolean {
   return refusal && greeting && unavailable && !liveOrQuoted;
 }
 
+export function isRecordedTextOnlyGreeting(message: string): boolean {
+  const text = normalizeText(message);
+  if (text.includes("?") || /\b(?:my (?:greeting|recording|voicemail) (?:says|said)|i(?:'m| am) (?:here|on the line)|what(?:'s| is) this about|who is this|can you hear me)\b/.test(text)) return false;
+  const greeting = /^(?:(?:hi|hello)[.!?, ]+)?(?:thank you for calling|thanks for calling|you(?:'ve| have) reached|this is)\b/.test(text);
+  const textInstruction = /\b(?:please )?(?:send me a text(?: message)?|text me)\b/.test(text);
+  const recordedContext = /\b(?:thank you for (?:calling|your interest)|thanks for calling)\b/.test(text) &&
+    /\b(?:fastest|faster|quickest|quicker)\b.{0,70}\b(?:response|respond|get (?:back|you))\b/.test(text);
+  const farewell = /\b(?:bye(?:-bye)?|goodbye|have a (?:good|great|nice) day)[.! ]*$/.test(text);
+  const messageInvitation = /\bleave\b.{0,40}\b(?:message|name|number)\b/.test(text);
+  return greeting && textInstruction && recordedContext && farewell && !messageInvitation;
+}
+
+export function isCompletedRecordedMailboxGreeting(message: string): boolean {
+  return isRecordedNoVoicemailGreeting(message) || isRecordedTextOnlyGreeting(message) || isCompletedPersonalVoicemailGreeting(message);
+}
+
 export function isCompletedPersonalVoicemailGreeting(message: string): boolean {
   const text = normalizeText(message);
   if (text.includes("?") || /\b(?:my (?:greeting|recording|voicemail) (?:says|said)|i(?:'m| am) (?:here|on the line)|what(?:'s| is) this about|who is this|how (?:can|may) i help|can you hear me)\b/.test(text)) return false;
-  return /^(?:(?:hi|hello)[.!?, ]+)?(?:this is|you(?:'ve| have) reached)\b/.test(text) &&
+  const standardPersonal = /^(?:(?:hi|hello)[.!?, ]+)?(?:this is|you(?:'ve| have) reached)\b/.test(text) &&
     /\b(?:thank (?:you|you so much)|thanks)\b.{0,30}\b(?:for calling|for your call)\b|\b(?:sorry i missed your call|unable to (?:answer|take)|can't (?:answer|take)|away from (?:my |the )?phone)\b/.test(text) &&
     /\b(?:please (?:feel free to )?)?leave (?:me |us )?(?:a |your )?(?:message|name|number)\b/.test(text) &&
     /\b(?:call (?:you )?back|give you a call back|return your call|get back to you)\b/.test(text) &&
     /\b(?:thank you|thanks|have a (?:good|great|nice) day|bye(?:-bye)?|goodbye)\b/.test(text);
+  const completedReturnGreeting = /^(?:(?:hi|hello)[.!?, ]+)?(?:thank you for calling|thanks for calling|you(?:'ve| have) reached)\b/.test(text) &&
+    /\bplease leave (?:me )?(?:your |a )?(?:detailed |brief )?(?:message|name|phone number|number)\b/.test(text) &&
+    /\b(?:i(?:'ll| will) (?:return your call|get back (?:to|with) you)|i(?:'m| am) sorry that i missed your call)\b/.test(text) &&
+    /\b(?:as soon as (?:possible|i(?:'m| am) able|i can)|have a (?:good|great|nice) day|thank you|thanks)[.! ]*$/.test(text);
+  return standardPersonal || completedReturnGreeting;
 }
 
 // A clipped screening instruction is automation evidence, not evidence that
@@ -114,7 +135,7 @@ function isAutomatedMessage(message: string): boolean {
   const text = normalizeText(message);
 
   return (
-    isRecordedNoVoicemailGreeting(message) || isCompletedPersonalVoicemailGreeting(message) || isClippedScreeningInstruction(message) ||
+    isCompletedRecordedMailboxGreeting(message) || isClippedScreeningInstruction(message) ||
     /\b(?:automated (?:system|attendant)|recording|pre-?recorded|call screening|screening service|phone tree|ivr|virtual assistant)\b/.test(
       text,
     ) ||

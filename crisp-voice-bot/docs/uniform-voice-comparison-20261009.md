@@ -1,8 +1,63 @@
 # Uniform Conversion Comparison
 
-Current production script revision is r32. The owner ended the 50/50 experiment on November 25
+Current production script revision is r33. The owner ended the 50/50 experiment on November 25
 and selected v4 Turbo for all new conversations. This is an owner decision, not a proven
 statistical winner. Earlier releases and the closed comparison remain historical and are never pooled.
+
+## December 1: Approved Recording Precedence Repair R33
+
+Yoni approved the newly reported completed text-only greeting stall, incorrect recording labels
+and first-attempt carrier/full-mailbox precedence repairs. The paired publisher changed eighteen
+reviewed workflow paths per arm, preserving the root prompt, original voicemail message, native
+0/100 allocation, existing deterministic attempt gates, live guard precedence, tools/bindings
+outside the first-attempt voicemail tool, all protected fields, callback/transfer consent and
+listing-local windows. No calls, test calls, messages, queues or post-call replays were placed.
+
+Both final branches and native allocation were independently read back at
+`2026-12-02T01:57:32.971Z` (December 1, 8:57:32.971 PM America/New_York).
+Exclude that transition second. Current release `maya_v4_production_20261201_r33`, policy
+`maya-v4-production-20261201-r33`; November 25 model adoption and A/B closure are unchanged.
+
+- Flash **0%**: `agtvrsn_4001m8t7h74ce2zbm5y4y26xzc8p`, `eleven_flash_v2`.
+- V4 **100%**: `agtvrsn_0101m8t7h9vdfp6r0cghb6ffx5h7`, `eleven_v4_turbo`.
+- Unchanged 6,411-word root SHA-256: `222f50cff8886fe5d42c456db7432b161c6aef525244e3ccd6006e83c1293ff9`.
+- Shared normalized body: `ea0c7d6b9a257abbe541a7b51701a494b4a31966d50fbaae4f9e098219ccb00f`.
+- Workflow: `47bad4762bdafccb10f3c21bfaa9e7e36b4b2fe5d4ee97a0868c3672778d1df1`.
+- Plan and paired receipt: artifact root `voice-r33-recording-repair-20261201/paired-r33/`.
+
+A completed prerecorded listing-information greeting that asks for text as the fastest response,
+closes with thanks/bye and contains no message invitation now takes the silent recording exit.
+It is not SMS permission or live callback/information consent. Faster-text suggestions WITH a
+message invitation retain normal attempt-specific voicemail. Backend classification and contact
+metrics share the same completed-mailbox recognizer, including personal return-call greetings
+using "get back with you" and "sorry that I missed your call". Later actual live speech and
+preferences supersede the recording; named admins with real questions remain gatekeepers.
+
+The dedicated first-attempt mailbox node no longer generates immediately on entry. Its scoped
+`wait_for_user` entry and `initial_wait_time=3` / `turn_timeout=3` provide a bounded quiet listening
+step for trailing carrier instructions. The root/common turn settings and turn_v3 are unchanged.
+The first-attempt native voicemail tool alone retains the original message; its interruption
+settings are now `disable_interruptions=false` / `interruption_mode=allow`. Entry interruption
+allowance is enabled (the provider only applies it to immediate-generation entries). The existing
+live-interruption edge remains first; a new recorded full/disabled/no-message/text-only stop edge
+comes second, before delivery. Ordinary carrier instructions wait until complete rather than end.
+Attempt two still uses the silent end and cannot reach this tool; unknown attempts still wait.
+No new webhook/tool resource, transfer/audio change, global timing change or validator exception
+was introduced. Canonical verification remains three GETs plus the separate shared-audio GET.
+
+Fresh exact final receipts prove the three approved row corrections: Holly7208, Crystal7215 and
+Kimberly7240 now say final-attempt voicemail reached, message not confirmed, rather than live,
+gatekeeper or no-response outcomes. Only J/AO and each owning AP metric block changed. K=N,
+empty cadence, both real attempts, callbacks, opt-outs, takeover, phone identity and other metrics
+were preserved. No SMS or email was sent and no retry was reopened. First-attempt disputed audio
+for7239/7237/7257 remains historical evidence, not a newly proven audible-overlap diagnosis.
+An interrupted/blocked/failed native message or intended message text without a native completion
+receipt is not marked delivered; the existing legacy non-native speech fallback remains separate.
+
+Keep r32's 44 genuine calls and one excluded zero-duration failure separate from r33 and the closed
+experiment. Organic r33 greeting-completion, actual interruption and audible-silence behavior remain
+unverified until the next real calls. Configuration/readback and synthetic tests do not establish
+acoustic overlap, delivered messages or conversion. Preserve all owner/caller no-contact exclusions.
 
 ## November 30: Approved Mailbox Completion And Callback Repair R32
 

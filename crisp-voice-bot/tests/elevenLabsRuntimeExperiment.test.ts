@@ -129,7 +129,7 @@ test("r30 keeps r29 receipts and excludes the second of its verified boundary", 
 
 test("r31 preserves all historical phases and excludes its boundary second", () => {
   const releases=ELEVENLABS_V4_PRODUCTION_RELEASES;
-  assert.equal(releases.length,5);
+  assert.equal(releases.length,6);
   assert.equal(releases[1].releaseEndedAt,'2026-11-27T18:20:45.246Z');
   assert.equal(releases[2].releaseStartedAt,'2026-11-27T18:20:45.246Z');
   const previous=releases[2],current=releases[3];
@@ -147,6 +147,20 @@ test("r32 preserves r31 and rejects both versions throughout the transition seco
   assert.equal(previous.releaseStartedAt,'2026-11-29T14:29:29.708Z');
   assert.equal(previous.releaseEndedAt,current.releaseStartedAt);
   assert.equal(current.releaseId,'maya_v4_production_20261130_r32');
+  const input={finalReceiptMatched:true,testMode:false,durationSecs:20,branchId:ELEVENLABS_V4_PRODUCTION.branchId,
+    versionId:previous.versionId,startTimeUnixSecs:Math.floor(Date.parse(current.releaseStartedAt)/1000)-1};
+  assert.equal(v4ProductionReceiptRelease(input)?.releaseId,previous.releaseId);
+  input.startTimeUnixSecs++;assert.equal(v4ProductionReceiptRelease(input),null);
+  input.versionId=current.versionId;assert.equal(v4ProductionReceiptRelease(input),null);
+  input.startTimeUnixSecs++;assert.equal(v4ProductionReceiptRelease(input)?.releaseId,current.releaseId);
+  assert.equal(uniformComparisonArm(input),null);
+});
+
+test("r33 keeps historical r32 receipts separate and excludes its transition second", () => {
+  const releases=ELEVENLABS_V4_PRODUCTION_RELEASES,previous=releases[4],current=releases[5];
+  assert.equal(previous.releaseStartedAt,'2026-12-01T03:40:21.467Z');
+  assert.equal(previous.releaseEndedAt,current.releaseStartedAt);
+  assert.equal(current.releaseId,'maya_v4_production_20261201_r33');
   const input={finalReceiptMatched:true,testMode:false,durationSecs:20,branchId:ELEVENLABS_V4_PRODUCTION.branchId,
     versionId:previous.versionId,startTimeUnixSecs:Math.floor(Date.parse(current.releaseStartedAt)/1000)-1};
   assert.equal(v4ProductionReceiptRelease(input)?.releaseId,previous.releaseId);

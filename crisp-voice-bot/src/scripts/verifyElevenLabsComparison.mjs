@@ -57,16 +57,29 @@ export const R31_PRODUCTION = {
   ],
 };
 
-export const R8_COMPARISON = {
+export const R32_PRODUCTION = {
   ...R31_PRODUCTION,
   cohort: 'maya_v4_production_20261130_r32',
   startedAt: '2026-12-01T03:40:21.467Z',
-  endedAt: null,
+  endedAt: '2026-12-02T01:57:32.971Z',
   sharedHash: '3ca9bc321d5f59af0bf711dbab993a98d98693acc80e78d875e1447b9e40e286',
   workflowHash: '1170be07c1375c03e0c29615164064d840204a312a8ddf42da1475eb951c5dee',
   arms: [
     { ...R31_PRODUCTION.arms[0], versionId: 'agtvrsn_4201m8qv0qdxf5nvnr906t96038k' },
     { ...R31_PRODUCTION.arms[1], versionId: 'agtvrsn_6001m8qv0tm6f4vtt359m8r7ds2q' },
+  ],
+};
+
+export const R8_COMPARISON = {
+  ...R32_PRODUCTION,
+  cohort: 'maya_v4_production_20261201_r33',
+  startedAt: '2026-12-02T01:57:32.971Z',
+  endedAt: null,
+  sharedHash: 'ea0c7d6b9a257abbe541a7b51701a494b4a31966d50fbaae4f9e098219ccb00f',
+  workflowHash: '47bad4762bdafccb10f3c21bfaa9e7e36b4b2fe5d4ee97a0868c3672778d1df1',
+  arms: [
+    { ...R32_PRODUCTION.arms[0], versionId: 'agtvrsn_4001m8t7h74ce2zbm5y4y26xzc8p' },
+    { ...R32_PRODUCTION.arms[1], versionId: 'agtvrsn_0101m8t7h9vdfp6r0cghb6ffx5h7' },
   ],
 };
 
