@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-VERSION = 'current_cohort_contact_sms_v3_contact_closeout'
+VERSION = 'current_cohort_contact_sms_v4_initial_review'
 # Only unambiguous state zones. Split-zone states require fresh explicit evidence.
 STATE_ZONES = {}
 for zone, states in {
@@ -50,7 +50,7 @@ def contact_issues(row):
     provenance = row[25]
     confidence = row[26].lower()
     if (not re.search(r'https?://', provenance)
-            or not re.match(r'(verified_|team_or_listing_email|brokerage_routing_email)', confidence)
+            or not re.match(r'(verified_|team_or_listing_email|brokerage_routing_email|published_agent_business_email$)', confidence)
             or re.search(r'unsafe|unverified|conflict|no_personal_email|not_found', confidence)):
         issues.append('published_contact_attribution_review')
     if not row[24] or row[24].lower() in {'low', 'unknown', 'unsafe'}:
@@ -138,6 +138,11 @@ def execution_closeout(audit, execution, initial=None):
                 errors.append({'row': number, 'error': 'pending_request_not_proven'})
             if outcome == 'blocked' and item.get('blocker_type') not in {'safety', 'external', 'tool'}:
                 errors.append({'row': number, 'error': 'concrete_blocker_required'})
+            if (outcome == 'blocked' and row['sms_disposition'] in {
+                    'never_attempted_initial_review', 'corrected_phone_initial_review'}
+                    and (str(item.get('reason', '')).startswith('Native terminal gate requires verifier disposition:')
+                         or item.get('reason') in {'initial_review_required', 'eligible_initial_not_submitted'})):
+                errors.append({'row': number, 'error': 'initial_review_or_execution_missing'})
             if not all(item.get(k) for k in ('reason', 'evidence', 'next_action', 'retry_after')):
                 errors.append({'row': number, 'error': 'open_item_missing_evidence_or_next_action'})
             try:
@@ -231,6 +236,10 @@ def evaluate(snapshot, now=None, carried_rows=()):
                            'sms_disposition': 'open_identity', 'next_action': 'resolve_stable_identity_no_send'})
             continue
         row = meaningful[number]
+        reviewed = snapshot.get('initial_reviews', {}).get(str(number))
+        if reviewed:
+            from verifier_initial_review import validate
+            validate(reviewed, row, number, snapshot['observed_at'])
         phone = digits(row[2])
         all_attempts = by_phone.get(phone, []) if phone else []
         queue_attempts = queued_by_phone.get(phone, []) if phone else []
@@ -283,6 +292,7 @@ def evaluate(snapshot, now=None, carried_rows=()):
                        'requests': [{'request_id': r.get('request_id'), 'status': r.get('status')}
                                     for r in all_attempts + queue_attempts], 'next_action': action,
                        'recipient_window': recipient_window(row, number, snapshot, now),
+                       'initial_review_complete': bool(reviewed) and not issues,
                        'send_authorized': False})
     ledger.sort(key=lambda r: (r.get('priority', 0), r['row']))
     return {'version': VERSION, 'observed_at': snapshot['observed_at'],

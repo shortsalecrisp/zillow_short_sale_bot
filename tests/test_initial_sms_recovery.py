@@ -1,4 +1,7 @@
 import json
+from types import SimpleNamespace
+from unittest.mock import patch
+import pytest
 from initial_sms_recovery import HEADERS, persist, retryable_error
 
 
@@ -50,3 +53,72 @@ def test_producer_saves_request_instead_of_starting_volatile_timer():
     assert len(queue.rows) == 2
     assert queue.rows[1][4] == 'pending'
     assert json.loads(queue.rows[1][3])['stable_id'] == 'listing'
+
+
+class ApiFailure(Exception):
+    def __init__(self, status):
+        self.response = SimpleNamespace(status_code=status)
+
+
+def test_quota_before_intent_read_backs_off_then_saves_once():
+    queue = Queue()
+    with patch.object(queue, 'get_all_values', side_effect=[ApiFailure(429), ApiFailure(429),
+                                                           queue.rows, queue.rows]), \
+            patch('initial_sms_recovery.time.sleep') as sleep:
+        persist(queue, {'row': 7274, 'phone': '9012394009', 'stable_id': '42276601'})
+    assert len(queue.rows) == 2
+    assert [call.args[0] for call in sleep.call_args_list] == [5, 20]
+
+
+def test_committed_append_with_lost_response_is_reconciled_not_replayed():
+    queue = Queue()
+    def append(row, **kwargs):
+        queue.rows.append(row)
+        raise ApiFailure(500)
+    with patch.object(queue, 'append_row', side_effect=append) as write:
+        request = persist(queue, {'phone': '9012394009'})
+    assert request == queue.rows[1][0]
+    write.assert_called_once()
+
+
+def test_unconfirmed_append_without_record_never_repeats_write():
+    queue = Queue()
+    with patch.object(queue, 'append_row', side_effect=ApiFailure(503)) as write:
+        with pytest.raises(RuntimeError, match='append_unconfirmed_no_replay'):
+            persist(queue, {'phone': '9012394009'})
+    write.assert_called_once()
+
+
+def test_quota_readback_after_append_retries_only_reads():
+    queue = Queue()
+    with patch.object(queue, 'get_all_values', side_effect=[queue.rows, ApiFailure(429), queue.rows]), \
+            patch.object(queue, 'append_row', wraps=queue.append_row) as write, \
+            patch('initial_sms_recovery.time.sleep'):
+        persist(queue, {'phone': '9012394009'})
+    write.assert_called_once()
+    assert len(queue.rows) == 2
+
+
+def test_exhausted_quota_and_nonretryable_read_do_not_write():
+    for status, reads in [(429, 4), (403, 1)]:
+        queue = Queue()
+        with patch.object(queue, 'get_all_values', side_effect=ApiFailure(status)) as read, \
+                patch.object(queue, 'append_row') as write, patch('initial_sms_recovery.time.sleep'):
+            with pytest.raises(ApiFailure):
+                persist(queue, {'phone': '9012394009'})
+        assert read.call_count == reads
+        write.assert_not_called()
+
+
+def test_same_key_conflicting_payload_or_duplicate_intents_fail_closed():
+    queue = Queue()
+    payload = {'phone': '9012394009'}
+    persist(queue, payload)
+    original = list(queue.rows[1])
+    queue.rows[1][3] = '{}'
+    with pytest.raises(ValueError, match='identity_conflict'):
+        persist(queue, payload)
+    queue.rows[1] = original
+    queue.rows.append(original)
+    with pytest.raises(ValueError, match='identity_conflict'):
+        persist(queue, payload)
