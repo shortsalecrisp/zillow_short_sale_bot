@@ -20,3 +20,8 @@ export function isOrganizationServiceGreeting(message: string): boolean {
     !/\b(?:this is|it's|it is|i am|i'm)\s+[\p{L}'-]+/u.test(organization) &&
     !/\b(?:voicemail|leave (?:a |your )?message|after the (?:tone|beep)|recorded|automated)\b/.test(text));
 }
+
+export function isOfficeCallRoutingGreeting(message: string): boolean {
+  return /^(?:thank you|thanks) for calling [^.!?]{2,80}[.!?, ]+how (?:can|may) i direct your call[?.! ]*$/i.test(message.trim()) &&
+    !/\b(?:voicemail|mailbox|recorded|automated|virtual receptionist|press|dial)\b/i.test(message);
+}

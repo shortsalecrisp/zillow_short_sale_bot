@@ -1,5 +1,5 @@
 import type { CallMetadata } from "../types";
-import { isOrganizationServiceGreeting, matchesReviewedFirstName } from "./elevenLabsContactIdentity";
+import { isOfficeCallRoutingGreeting, isOrganizationServiceGreeting, matchesReviewedFirstName } from "./elevenLabsContactIdentity";
 import { hasTerminalGoogleCallAssistUnavailable, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedRecordedMailboxGreeting, isRepeatedPhoneMenuFragment, isScreeningNameEcho } from "./elevenLabsRecordingState";
 import {
   hasCallbackOrLaterSignal,
@@ -232,7 +232,7 @@ function classifyContact(transcript: PerformanceTranscriptItem[], fullName: stri
       /^(?:i am|i'm|this is)[,. ]+[\p{L}'-]+[, ]+(?:the )?(?:listing )?agent\b/u.test(text);
     const officeGreeting = Boolean(identity) && /\b(?:real estate|realty|brokerage|office|group|team)\b/.test(text);
     const differentOfficeSpeaker = Boolean(officeGreeting && expectedFirstName && !nameMatches);
-    const organizationServiceGreeting = isOrganizationServiceGreeting(text);
+    const organizationServiceGreeting = isOrganizationServiceGreeting(text) || isOfficeCallRoutingGreeting(text);
     const lastQuestion = lastAssistantMessage.match(/(?:^|[.!?])\s*([^.!?]+\?)\s*$/)?.[1] ?? lastAssistantMessage;
     const simpleIdentityQuestion = /\b(?:is this|am i speaking (?:with|to))\b/.test(lastQuestion) ||
       /\bare you the listing agent\b/.test(lastQuestion) || /\bis .{1,120} your listing\?/.test(lastQuestion);

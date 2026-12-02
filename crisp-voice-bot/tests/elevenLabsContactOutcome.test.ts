@@ -114,7 +114,7 @@ test("a live caller declining a clarified help offer is not a hangup or transfer
   assert.equal(lib.shouldTreatAsNotInterested(transferOnly), false);
 });
 
-test("human listing engagement without a needs answer followed by connection loss does not generate a cold retry", async () => {
+test("listing confirmation before connection loss does not trigger owner review or a cold retry", async () => {
   const lib = await load();
   const id = "test-human-connection-loss";
   const call = { status: "done", has_user_audio: true,
@@ -136,10 +136,12 @@ test("human listing engagement without a needs answer followed by connection los
   conversations.set(id, call);
   const writes: any[] = [];
   await lib.processPostCallOutcomeFromConversationId(id, { postSheetUpdate: async p => { writes.push(p); }, requestQueueRefill: async () => {} });
-  assert.equal(writes[0].callResult, "contact_request_review");
+  assert.equal(writes[0].callResult, "apparent_human_early_exit");
   assert.equal(writes[0].callbackRequested, undefined);
   assert.equal(writes[0].leadStatusCode, undefined);
-  assert.match(writes[0].responseStatus, /Live person reached/);
+  assert.equal(writes[0].responseStatus, "Call ended without a follow-up request");
+  const { isRetryableVoiceBotResult } = await import("../src/lib/voiceSheet");
+  assert.equal(isRetryableVoiceBotResult(writes[0].callResult), false);
 });
 
 function conversation(messages: string[], summary = "The caller asked to stop calling and requested no more calls.") {

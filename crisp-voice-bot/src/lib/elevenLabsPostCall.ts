@@ -1,5 +1,5 @@
 import axios, { AxiosError } from "axios";
-import { isOrganizationServiceGreeting, matchesReviewedFirstName } from "./elevenLabsContactIdentity";
+import { isOfficeCallRoutingGreeting, isOrganizationServiceGreeting, matchesReviewedFirstName } from "./elevenLabsContactIdentity";
 import { config } from "./config";
 import { logger } from "./logger";
 import { ensureProviderCircuitAlert } from "./providerCircuitAlert";
@@ -19,7 +19,7 @@ import { buildVoicePerformanceLog } from "./elevenLabsPerformanceLog";
 import { isExplicitServiceRefusalText } from "./elevenLabsServiceRefusal";
 import { hasClearLiveTransferConsent, isMisfiredLiveTransferRequest } from "./elevenLabsTransferConsent";
 import { looksLikeCallEndingRequest, looksLikeDoNotCall } from "./elevenLabsDoNotCall";
-import { hasTerminalGoogleCallAssistUnavailable, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedPersonalVoicemailGreeting, isCompletedRecordedMailboxGreeting, isRecordingOrScreeningArtifact, isScreeningNameEcho } from "./elevenLabsRecordingState";
+import { hasTerminalGoogleCallAssistUnavailable, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isCompletedRecordedMailboxGreeting, isRecordingOrScreeningArtifact, isScreeningNameEcho } from "./elevenLabsRecordingState";
 import { requestInfoEmailApproval } from "./requestInfoEmailApproval";
 import { postSheetUpdate, requestVoiceQueueRefill } from "./sheetUpdateClient";
 import { updateVoiceLeadRow } from "./updateVoiceLeadRow";
@@ -1010,11 +1010,20 @@ function liveContactMessages(conversation: ElevenLabsConversation): string[] {
 
   return userMessages(conversation).filter((message) =>
     hasMeaningfulSpokenContent(message) &&
-    !isRecordedNoVoicemailGreeting(message) &&
-    !isCompletedPersonalVoicemailGreeting(message) &&
+    !isCompletedRecordedMailboxGreeting(message) &&
     !/^\s*\[?(?:inaudible|unintelligible|silence|noise)\]?\s*$/i.test(message) &&
     !/\b(?:please leave (?:me |us )?(?:a |your )?message|after the (?:tone|beep)|at the beep|your call has been forwarded|mailbox is full)\b/i.test(message),
   );
+}
+
+function hasSubstantiveCallerRequest(conversation: ElevenLabsConversation): boolean {
+  return liveContactMessages(conversation).some(message => {
+    const text = normalizeText(message);
+    if (/\b(?:if you record|my (?:greeting|recording|voicemail) (?:says|said))\b/.test(text)) return false;
+    return /\b(?:can|could|would|will) (?:you|yoni) (?:call|text|email|send|transfer|connect|help|explain)\b.{1,140}[?!.]?$/.test(text) ||
+      /\b(?:can|could|may) i (?:talk|speak) (?:to|with) yoni\b/.test(text) ||
+      /\b(?:please\s+(?:call|text|email|send|transfer|connect|help)|i (?:want|need|would like) (?:your help|help with|to (?:talk|speak) (?:to|with) yoni))\b.{1,140}[?!.]?$/.test(text);
+  });
 }
 
 export function shouldTreatAsCallEndedByRequest(conversation: ElevenLabsConversation): boolean {
@@ -1990,6 +1999,8 @@ export function hasLiveHumanGatekeeperEvidence(
   if (isRecordingOrScreeningArtifact(conversation.transcript ?? [])) return false;
   if (confirmedListingWithExplicitServiceDecline(conversation)) return false;
   if (hasTargetIdentityAfterAutomatedScreening(conversation, expectedFirstName)) return false;
+  const callerMessages = meaningfulUserMessages(conversation);
+  if (callerMessages.length === 1 && isOfficeCallRoutingGreeting(callerMessages[0])) return true;
   const transcript = conversation.transcript ?? [];
   let lastScreeningIndex = -1;
   for (let index = 0; index < transcript.length; index += 1) {
@@ -2090,7 +2101,7 @@ export function hasLiveHumanGatekeeperEvidence(
       typeof next.message === "string" && hasMeaningfulSpokenContent(next.message));
   });
   if (namedOfficePickup) return true;
-  const initialOrganizationServiceGreeting = meaningfulUserMessages(conversation).some(isOrganizationServiceGreeting);
+  const initialOrganizationServiceGreeting = callerMessages.some(isOrganizationServiceGreeting);
   if (contextualUserTurns.length === 0) return differentNamedPickup || initialOrganizationServiceGreeting;
 
   const contextualText = normalizeText(contextualUserTurns.map((item) => item.message ?? "").join(" "));
@@ -3483,7 +3494,7 @@ async function processPostCallOutcomeForConversationUnlocked(
     return true;
   }
 
-  const hasReviewableLiveEvidence = (conversation.transcript ?? []).some((item, index, turns) => {
+  const hasLiveWordsBeforeDisconnect = (conversation.transcript ?? []).some((item, index, turns) => {
     if (item.role !== "user" || typeof item.message !== "string" || !hasMeaningfulSpokenContent(item.message)) return false;
     const answer = normalizeText(item.message).replace(/[.!?]+/g, "").trim();
     if (/^(?:hello|hi|hey|can you hear me|are you there|anyone there|\.\.\.)$/.test(answer)) return false;
@@ -3492,11 +3503,17 @@ async function processPostCallOutcomeForConversationUnlocked(
     return answer.split(/\s+/).length >= 3 ||
       (/^(?:yes|yeah|yep|correct|it is)$/.test(answer) && /\bis\b.{1,120}\byour listing\?/i.test(priorAssistant));
   });
-  if (hasReviewableLiveEvidence && hasLiveHumanAssistantExchange(conversation) &&
+  if (hasLiveWordsBeforeDisconnect && hasLiveHumanAssistantExchange(conversation) &&
       /(?:silence|no response|lost connection)/i.test(conversation.metadata?.termination_reason ?? "")) {
-    const outcome = "Live person reached; connection lost; follow-up requires review";
+    // Callback, transfer and other protected dispositions have already been
+    // handled above. A fragment or a listing confirmation alone is not a request.
+    const needsReview = hasSubstantiveCallerRequest(conversation);
+    const callResult = needsReview ? "contact_request_review" : "apparent_human_early_exit";
+    const outcome = needsReview
+      ? "Live person reached; connection lost; follow-up requires review"
+      : "Call ended without a follow-up request";
     await persistSheetUpdate({ rowNumber: metadata.rowNumber, callAttemptNumber: metadata.callAttemptNumber,
-      callResult: "contact_request_review", responseStatus: outcome, voiceNotes: buildPerformanceNotes(outcome) });
+      callResult, responseStatus: outcome, voiceNotes: buildPerformanceNotes(outcome) });
     processedConversationIds.add(conversationId);
     return true;
   }
