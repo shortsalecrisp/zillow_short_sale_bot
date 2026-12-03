@@ -4,7 +4,7 @@ function normalizeText(value: string): string {
 
 export function looksLikeDoNotCall(value: string): boolean {
   const text = normalizeText(value);
-  const listRemoval = [...text.matchAll(/\b(?:take|remove)\s+(?:me|us)\s+(?:off|from)\s+(?:your\s+|the\s+)?(?:(?:call|caller|calling)\s+)?list\b/g)]
+  const listRemoval = [...text.matchAll(/\b(?:take|remove)\s+(?:me|us)\s+(?:off(?:\s+of)?|from)\s+(?:your\s+|the\s+)?(?:(?:call|caller|calling)\s+)?list\b/g)]
     .some(match => !/\b(?:do not|don't|dont|never|not)\s*$/.test(text.slice(0, match.index)));
   const hasCallerOptOut = [...text.matchAll(/\b(?:do not|don't|dont)\s+call\b/g)].some((match) => {
     const target = text.slice(match.index! + match[0].length);

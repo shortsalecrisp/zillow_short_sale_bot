@@ -1,6 +1,6 @@
 import type { CallMetadata } from "../types";
 import { isOfficeCallRoutingGreeting, isOrganizationServiceGreeting, matchesReviewedFirstName } from "./elevenLabsContactIdentity";
-import { hasTerminalGoogleCallAssistUnavailable, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedRecordedMailboxGreeting, isRepeatedPhoneMenuFragment, isScreeningNameEcho } from "./elevenLabsRecordingState";
+import { hasTerminalGoogleCallAssistUnavailable, hasTerminalMailboxDeliveryFailure, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedRecordedMailboxGreeting, isRepeatedPhoneMenuFragment, isScreeningNameEcho } from "./elevenLabsRecordingState";
 import {
   hasCallbackOrLaterSignal,
   hasClearLiveTransferConsent,
@@ -170,7 +170,7 @@ function classifyContact(transcript: PerformanceTranscriptItem[], fullName: stri
   let lastAssistantMessage = "";
   let hasSpokenUserContent = false;
 
-  const terminalAutomation = hasTerminalVoicemailManagementMenu(transcript) ? "voicemail" :
+  const terminalAutomation = hasTerminalVoicemailManagementMenu(transcript) || hasTerminalMailboxDeliveryFailure(transcript) ? "voicemail" :
     hasTerminalGoogleCallAssistUnavailable(transcript) || isAutomatedMessageTakerConversation(transcript) ? "screening" : null;
   if (terminalAutomation) {
     transcript.forEach((item, index) => {

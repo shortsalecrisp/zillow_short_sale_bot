@@ -22,6 +22,20 @@ process.env.ALERT_EMAIL_TO = "";
 
 const originalAdapter = axios.defaults.adapter;
 
+test("final opt-out and the carrier's recording result control terminal disposition", async () => {
+  const { getAuthoritativeTerminalCallResult } = await import("../src/lib/elevenLabsPostCall");
+  const classify = (messages: string[], attempt = 1) => getAuthoritativeTerminalCallResult({
+    status: "done",
+    transcript: messages.map(message => ({ role: "user", message })),
+  }, attempt);
+  assert.equal(classify(["Hello?", "Take me off of your call list."]), "do_not_call");
+  assert.notEqual(classify(["Please don't take me off of your call list."]), "do_not_call");
+  assert.equal(classify(["I apologize, I am away from my phone or helping another client. If you will, please leave your name and number and a brief message, and I will get back to you as soon as possible."], 2), "voicemail_reached_final_attempt");
+  assert.equal(classify(["Please leave your message. Sorry, mailbox is full. To send an SMS notification, press five."], 2), "voicemail_reached_final_attempt");
+  assert.equal(classify(["Nothing has been recorded. Record your message after the tone. Simply hang up when done, or for delivery options, press the pound sign."]), "voicemail_reached");
+  assert.notEqual(classify(["Nothing has been recorded about this listing."]), "voicemail_reached");
+});
+
 test("terminal menu, Google screening and a final service refusal win over provisional labels", async () => {
   const api = await import("../src/lib/elevenLabsPostCall");
   const user = (message: string) => ({role:"user", message});
