@@ -3127,6 +3127,22 @@ def _retry_gspread_call(label: str, func):
             time.sleep(delay)
             delay *= 2
 
+
+class _InitialSMSPreflightReadQuota(HTTPException):
+    """A known read-only quota failure before any initial-SMS mutation."""
+
+
+def _initial_sms_preflight_read(label: str, read):
+    try:
+        return read()
+    except gspread.exceptions.APIError as exc:
+        if getattr(exc.response, "status_code", None) != 429:
+            raise
+        raise _InitialSMSPreflightReadQuota(
+            status_code=429, detail=f"initial_preflight_sheets_read_quota:{label}",
+        ) from exc
+
+
 def get_replies_ws():
     """Ensure a 'Replies' sheet exists and return the worksheet handle."""
     try:
@@ -3904,9 +3920,11 @@ def _process_initial_sms_queue_item(ws, item: Dict[str, Any]) -> None:
         error = detail if isinstance(detail, str) else json.dumps(detail, separators=(",", ":"), ensure_ascii=False)
         from initial_sms_recovery import retryable_error
         if retryable_error(exc.status_code, detail):
+            prefix = ("retryable_preflight_read:" if isinstance(exc, _InitialSMSPreflightReadQuota)
+                      else "retryable_enqueue_reconcile:")
             item.update(status="pending", completed_at="", result_json="",
                         claimed_at=(datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat(),
-                        error="retryable_enqueue_reconcile:" + error[:1800])
+                        error=prefix + error[:1800])
             with _initial_sms_queue_lock:
                 _update_initial_sms_queue_row(ws, int(item["_row_num"]), item)
             return
@@ -4188,9 +4206,9 @@ def _find_duplicate_phone_row(
     phone_digits: str,
     row_idx: int,
 ) -> Optional[Dict[str, Any]]:
-    rows = _retry_gspread_call(
-        "read leads for duplicate phone guard",
-        lambda: ws.get_all_values(),
+    rows = _initial_sms_preflight_read(
+        "duplicate_phone_guard",
+        lambda: _retry_gspread_call("read leads for duplicate phone guard", ws.get_all_values),
     )
     for existing_idx, existing_row in enumerate(rows, start=1):
         if existing_idx < 2 or existing_idx == row_idx:
@@ -4250,9 +4268,9 @@ def _delete_later_duplicate_phone_suppression_rows(
     phone_digits: str,
     row_idx: int,
 ) -> List[int]:
-    rows = _retry_gspread_call(
-        "read leads for duplicate suppression cleanup",
-        lambda: ws.get_all_values(),
+    rows = _initial_sms_preflight_read(
+        "duplicate_suppression_scan",
+        lambda: _retry_gspread_call("read leads for duplicate suppression cleanup", ws.get_all_values),
     )
     rows_to_delete: List[int] = []
     for existing_idx, existing_row in enumerate(rows, start=1):
@@ -4386,8 +4404,10 @@ def _send_initial_sms_from_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail="invalid_phone")
     digits = _digits_only(phone)
 
-    ws = _get_leads_ws()
-    row = _retry_gspread_call("read leads row", lambda: ws.row_values(row_idx))
+    ws = _initial_sms_preflight_read("open_leads", _get_leads_ws)
+    row = _initial_sms_preflight_read(
+        "leads_row", lambda: _retry_gspread_call("read leads row", lambda: ws.row_values(row_idx)),
+    )
     if not row:
         raise HTTPException(status_code=404, detail="row_not_found")
 
@@ -9874,6 +9894,10 @@ async def internal_send_initial_sms(request: Request):
 
     try:
         return await asyncio.to_thread(_send_initial_sms_from_payload, payload)
+    except _InitialSMSPreflightReadQuota:
+        # No mutation was attempted and the current row identity may be unreadable.
+        # Surface the quota error without trying to create an unverified intent.
+        raise
     except HTTPException as exc:
         from initial_sms_recovery import persist, retryable_error
         if retryable_error(exc.status_code, exc.detail):
