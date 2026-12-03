@@ -7,6 +7,19 @@ from test_internal_sms_endpoint import FakeSendResult, _import_webhook_server
 from test_sms_approved_reply_revision import chatbot
 
 
+def test_information_request_requires_an_agent_supplied_address(chatbot):
+    chatbot.set(email='stale@example.test')
+    decision = chatbot.module._sms_question_priority_decision(
+        {'email': 'stale@example.test'}, 'Please email me information'
+    )
+    assert decision['info_email_to'] == ''
+    assert "What's the best email" in decision['reply_text']
+    decision = chatbot.module._sms_question_priority_decision(
+        {'email': 'stale@example.test'}, 'Please email me information at current@example.test'
+    )
+    assert decision['info_email_to'] == 'current@example.test'
+
+
 @pytest.mark.parametrize('receipt', [
     {'ok': False, 'sent_at': '2026-11-20T18:00:00Z'},
     {'ok': True},

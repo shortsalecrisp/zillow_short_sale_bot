@@ -22,6 +22,17 @@ function harness(result) {
   return {c, values, counts: () => ({sends,alerts})};
 }
 const data = {to:'tj@example.com', phone:'6155921045', agent_name:'TJ', listing_address:'217 Flora Maxwell Rd', request_id:'inbound-1'};
+test('a sourced email cannot authorize automatic delivery without an address from the agent', () => {
+  const {c} = harness({ok:true});
+  c.testRow = vm.runInContext('({[HEADERS.email]: "stale@example.com"})', c);
+  const needsAddress = c.buildInfoRequestDecisionV4_('Can you email me the information?', c.testRow);
+  assert.equal(needsAddress.send_info_email, false);
+  assert.equal(needsAddress.info_email_to, '');
+  assert.match(needsAddress.reply_text, /email/i);
+  const supplied = c.buildInfoRequestDecisionV4_('Send it to current@example.com', c.testRow);
+  assert.equal(supplied.send_info_email, true);
+  assert.equal(supplied.info_email_to, 'current@example.com');
+});
 test('agent-requested info sends once without owner confirmation and persists exact receipt', () => {
   const h = harness({ok:true,messageId:'smtp-1',accepted:['tj@example.com'],rejected:[]});
   const a = h.c.sendInfoEmailApprovalRequest_(data);

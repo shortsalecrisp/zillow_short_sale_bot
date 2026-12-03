@@ -2754,7 +2754,7 @@ function buildClosedCountReply_(verifiedCount) {
 function buildInfoRequestDecisionV4_(text, rowObj) {
   const providedEmail = extractEmailAddress_(text);
   if (!providedEmail && !isEmailRequestSignal_(text)) return null;
-  const targetEmail = normalizeEmailAddress_(providedEmail || String(rowObj && rowObj[HEADERS.email] || ""));
+  const targetEmail = normalizeEmailAddress_(providedEmail || "");
   const warm = isDeclineWithInfoRequestSignal_(text, rowObj);
   return {matched: true,
     reply_text: targetEmail ? getInfoEmailAcknowledgementReply_(targetEmail) : buildServiceInfoEmailAcknowledgement_(false),
@@ -3900,7 +3900,7 @@ function applyFastRules_(text, rowObj, receivedAt) {
   }
 
   const providedEmail = extractEmailAddress_(t);
-  const targetEmail = normalizeEmailAddress_(providedEmail || String(rowObj && rowObj[HEADERS.email] || ""));
+  const targetEmail = normalizeEmailAddress_(providedEmail || "");
   const isWarmInfoOpportunity = isDeclineWithInfoRequestSignal_(t, rowObj);
 
   if (providedEmail || isEmailRequestSignal_(t)) {

@@ -452,7 +452,9 @@ test('email missing collects address; future info with provider remains O', () =
   assert.match(answer('Please send me some information').r.reply_text, /What's the best email for an overview/);
   const {r} = answer('I already have someone helping but email your information for the future', {email: 'future@example.com'});
   assert.equal(r.lead_status, 'O');
-  assert.match(r.reply_text, /future@example.com/);
+  assert.match(r.reply_text, /What's the best email/);
+  assert.equal(Boolean(r.send_info_email), false);
+  assert.doesNotMatch(r.reply_text, /future@example.com/);
 });
 
 test('failed approval enqueue cannot return a false email promise', () => {

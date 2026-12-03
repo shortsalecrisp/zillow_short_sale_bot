@@ -7879,7 +7879,7 @@ def _sms_question_priority_decision(
     )
     provided_email = re.search(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", inbound_text, re.IGNORECASE)
     if _sms_is_information_delivery_request(text) or provided_email:
-        target_email = provided_email.group(0) if provided_email else str(row_obj.get("email") or "").strip()
+        target_email = provided_email.group(0) if provided_email else ""
         if not re.fullmatch(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", target_email, re.IGNORECASE):
             target_email = ""
         if not target_email:
