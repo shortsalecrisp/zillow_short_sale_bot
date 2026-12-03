@@ -17,7 +17,7 @@ import {applyNumberLoopRepair,loopProtectedHashes} from './elevenLabsNumberLoopR
 import {prepareMailboxReleaseCandidate,mailboxProtectedHashes} from './elevenLabsMailboxDispatchRepair.mjs';
 import {applyMailboxCompletionRepair,mailboxCompletionProtectedHashes} from './elevenLabsMailboxCompletionRepair.mjs';
 import {applyRecordingPrecedenceRepair,recordingPrecedenceProtectedHashes} from './elevenLabsRecordingPrecedenceRepair.mjs';
-import {applyBoundedMailboxRepair,boundedMailboxProtectedHashes} from './elevenLabsBoundedMailboxRepair.mjs';
+import {prepareBoundedMailboxCandidate,boundedMailboxProtectedHashes} from './elevenLabsBoundedMailboxRepair.mjs';
 export { comparisonBody, digest };
 function contactProtectedHashes(agent) {
   const config = structuredClone(agent.conversation_config);
@@ -142,7 +142,7 @@ export async function syncComparisonPrompts({ apiKey, agentId, branches, promptP
     before.push(agent);
   }
   const candidates = before.map(agent => {
-    const result = repairBoundedMailbox ? applyBoundedMailboxRepair(agent,prompt) : repairRecordingPrecedence ? applyRecordingPrecedenceRepair(agent,prompt) : repairMailboxCompletion ? applyMailboxCompletionRepair(agent,prompt) : repairMailboxDispatch ? prepareMailboxReleaseCandidate(agent,prompt) : repairNumberLoop ? applyNumberLoopRepair(agent,prompt) : repairTerminalOpening ? applyTerminalOpeningRepair(agent,prompt) : repairLiveFlow ? applyLiveFlowRepair(agent,prompt) : repairSilentRecording ? applySilentRecordingExit(agent,prompt) : repairAiVoicemail ? applyAiVoicemailRepair(agent,prompt) : repairScreeningRecovery ? applyScreeningRecovery(agent,prompt) : repairConversationRecovery ? applyConversationRecovery(agent,prompt) : repairNoVoicemail ? applyNoVoicemailWorkflow(agent, prompt) : repairSharedBusinessPrompt ? applySharedBusinessPrompt(agent, prompt) : contactRelease ? replaceContactBindings(agent, contactToolReplacements)
+    const result = repairBoundedMailbox ? prepareBoundedMailboxCandidate(agent,prompt) : repairRecordingPrecedence ? applyRecordingPrecedenceRepair(agent,prompt) : repairMailboxCompletion ? applyMailboxCompletionRepair(agent,prompt) : repairMailboxDispatch ? prepareMailboxReleaseCandidate(agent,prompt) : repairNumberLoop ? applyNumberLoopRepair(agent,prompt) : repairTerminalOpening ? applyTerminalOpeningRepair(agent,prompt) : repairLiveFlow ? applyLiveFlowRepair(agent,prompt) : repairSilentRecording ? applySilentRecordingExit(agent,prompt) : repairAiVoicemail ? applyAiVoicemailRepair(agent,prompt) : repairScreeningRecovery ? applyScreeningRecovery(agent,prompt) : repairConversationRecovery ? applyConversationRecovery(agent,prompt) : repairNoVoicemail ? applyNoVoicemailWorkflow(agent, prompt) : repairSharedBusinessPrompt ? applySharedBusinessPrompt(agent, prompt) : contactRelease ? replaceContactBindings(agent, contactToolReplacements)
       : holdAudio ? applyTransferHoldAudio(agent, holdAudio.id) : repairAcceptedTransfer ? applyAcceptedTransferWorkflow(agent) : structuredClone(agent);
     if (managedRelease && !contactRelease && !repairSharedBusinessPrompt && result.conversation_config.agent.prompt.prompt !== prompt) {
       throw new Error('Managed transfer repair must preserve the existing business prompt');

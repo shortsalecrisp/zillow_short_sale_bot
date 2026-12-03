@@ -117,7 +117,18 @@ export function isCompletedPersonalVoicemailGreeting(message: string): boolean {
     /\bplease leave (?:me )?(?:your |a )?(?:detailed |brief )?(?:message|name|phone number|number)\b/.test(text) &&
     /\b(?:i(?:'ll| will) (?:return your call|get back (?:to|with) you)|i(?:'m| am) sorry that i missed your call)\b/.test(text) &&
     /\b(?:as soon as (?:possible|i(?:'m| am) able|i can)|have a (?:good|great|nice) day|thank you|thanks)[.! ]*$/.test(text);
-  return standardPersonal || completedReturnGreeting;
+  const awayFromPhoneGreeting = /\b(?:i(?:'m| am) away from my phone|i(?:'m| am) helping another client)\b/.test(text) &&
+    /\bplease leave (?:me )?(?:your |a )?(?:message|name|phone number|number)\b/.test(text) &&
+    /\bi(?:'ll| will) (?:get back to you|return your call|give you a call back|call you back)\b/.test(text);
+  return standardPersonal || completedReturnGreeting || awayFromPhoneGreeting;
+}
+
+export function hasTerminalMailboxDeliveryFailure(transcript: readonly { role?: string; message?: string | null }[]): boolean {
+  const lastCallerMessage = [...transcript].reverse().find(item =>
+    item.role === "user" && typeof item.message === "string" && /[a-z0-9]/i.test(item.message));
+  const text = normalizeText(lastCallerMessage?.message ?? "");
+  return /\b(?:mailbox|voice ?mail box) (?:is )?(?:currently )?full\b/.test(text) ||
+    /^nothing has been recorded[.! ]*(?:$|record your message after the tone\b)/.test(text);
 }
 
 // A clipped screening instruction is automation evidence, not evidence that

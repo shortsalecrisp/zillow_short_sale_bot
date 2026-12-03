@@ -19,7 +19,7 @@ import { buildVoicePerformanceLog } from "./elevenLabsPerformanceLog";
 import { isExplicitServiceRefusalText } from "./elevenLabsServiceRefusal";
 import { hasClearLiveTransferConsent, isMisfiredLiveTransferRequest } from "./elevenLabsTransferConsent";
 import { looksLikeCallEndingRequest, looksLikeDoNotCall } from "./elevenLabsDoNotCall";
-import { hasTerminalGoogleCallAssistUnavailable, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isCompletedRecordedMailboxGreeting, isRecordingOrScreeningArtifact, isScreeningNameEcho } from "./elevenLabsRecordingState";
+import { hasTerminalGoogleCallAssistUnavailable, hasTerminalMailboxDeliveryFailure, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isCompletedRecordedMailboxGreeting, isRecordingOrScreeningArtifact, isScreeningNameEcho } from "./elevenLabsRecordingState";
 import { requestInfoEmailApproval } from "./requestInfoEmailApproval";
 import { postSheetUpdate, requestVoiceQueueRefill } from "./sheetUpdateClient";
 import { updateVoiceLeadRow } from "./updateVoiceLeadRow";
@@ -1462,6 +1462,7 @@ export function shouldTreatAsWrongListingContact(conversation: ElevenLabsConvers
 }
 
 export function shouldTreatAsVoicemail(conversation: ElevenLabsConversation): boolean {
+  if (hasTerminalMailboxDeliveryFailure(conversation.transcript ?? [])) return true;
   if (hasTerminalVoicemailManagementMenu(conversation.transcript ?? [])) return true;
   if (userMessages(conversation).some(isCompletedRecordedMailboxGreeting)) {
     // A later genuine human supersedes the recording, but never erase an actual delivered message.
@@ -1593,6 +1594,9 @@ export function getAuthoritativeTerminalCallResult(
   if (shouldTreatAsDoNotCall(conversation) || shouldTreatAsScreeningAssistedDoNotCall(conversation)) {
     return "do_not_call";
   }
+  if (hasTerminalMailboxDeliveryFailure(conversation.transcript ?? [])) {
+    return callAttemptNumber > 1 ? "voicemail_reached_final_attempt" : "voicemail_reached";
+  }
   if (shouldTreatAsIdentityMismatchVoicemail(
     conversation,
     expected.firstName ?? "",
@@ -1711,7 +1715,7 @@ function hasDeliveredVoicemailMessage(conversation: ElevenLabsConversation): boo
   // Provider transcripts can contain the assistant's intended voicemail pitch
   // even when the carrier immediately reports that the mailbox cannot accept it.
   // The carrier recording is the authoritative delivery evidence.
-  if (hasUnavailableVoicemailMailbox(conversation)) {
+  if (hasTerminalMailboxDeliveryFailure(conversation.transcript ?? []) || hasUnavailableVoicemailMailbox(conversation)) {
     return false;
   }
 
@@ -2691,7 +2695,7 @@ async function processPostCallOutcomeForConversationUnlocked(
 
   // A verified callback is stronger than an earlier affirmative needs answer or
   // a generic hangup. Save notification work before lead persistence can fail.
-  const callbackConsent = getExplicitCallbackConsent(conversation);
+  const callbackConsent = terminalCallResult === "do_not_call" ? undefined : getExplicitCallbackConsent(conversation);
   if (callbackConsent) {
     if (!["done", "failed"].includes(conversation.status ?? "") || !(Number(conversation.metadata?.call_duration_secs) > 0)) return false;
     const alerts = options.callbackAlerts ?? voiceCallbackAlerts;
@@ -2733,7 +2737,7 @@ async function processPostCallOutcomeForConversationUnlocked(
           responseStatus: outcome,
           ...(["do_not_call", "answered_not_interested", "identity_mismatch_voicemail", "wrong_contact"].includes(terminalCallResult)
             ? { leadStatusCode: "R" } : {}),
-          ...(automatedMessageTaker ? { leadStatusCode: "N" } : {}),
+          ...(automatedMessageTaker && terminalCallResult !== "do_not_call" ? { leadStatusCode: "N" } : {}),
           ...(terminalCallResult === "apparent_human_early_exit" ? { leadStatusCode: "N" } : {}),
           ...(terminalCallResult === "gatekeeper_admin_early_exit" && hasCompletedGatekeeperMessage(conversation) &&
               metadata.callAttemptNumber === 1 ? { leadStatusCode: "" } : {}),

@@ -1,8 +1,69 @@
 # Uniform Conversion Comparison
 
-Current production script revision is r33. The owner ended the 50/50 experiment on November 25
+Current production script revision is r34. The owner ended the 50/50 experiment on November 25
 and selected v4 Turbo for all new conversations. This is an owner decision, not a proven
 statistical winner. Earlier releases and the closed comparison remain historical and are never pooled.
+
+## December 2: Approved Bounded Mailbox Repair R34
+
+Yoni approved all newly reported opt-out, recorded-greeting label, mailbox timing and exact
+validator-only reconciliation repairs. The guarded paired release changed nine reviewed workflow
+paths per branch. Both final branches and native allocation were independently read back at
+`2026-12-03T03:28:55.125Z` (December 2, 10:28:55.125 PM America/New_York).
+Current release `maya_v4_production_20261202_r34`, policy `maya-v4-production-20261202-r34`.
+Exclude the transition second. Original model adoption and closed comparison remain unchanged.
+
+- Flash **0%**: `agtvrsn_0201m8wz1wegf3csnvhj81sk5rwf`, `eleven_flash_v2`.
+- V4 **100%**: `agtvrsn_3101m8wz5acreg5s8qeew1hed34b`, `eleven_v4_turbo`.
+- Unchanged root SHA-256: `222f50cff8886fe5d42c456db7432b161c6aef525244e3ccd6006e83c1293ff9`.
+- Shared normalized body: `a1644cdf5dc5c5ce16838b89e9129df43396147b43dfb6fb35e814be33dcffab`.
+- Workflow: `b6463bb979f55689b1895d1793043064be72aedebe25366cb15aea26f2f3ca0d`.
+- Paired plan/receipt: artifact root `voice-r34-approved-repairs-20261202/paired-r34-resume/`.
+
+The deterministic actual-attempt-one edge now enters `first_attempt_mailbox_wait`, where native
+voicemail is unavailable. Its first action is a speech-free native `skip_turn` with an explicit
+ten-second timer, not passive `wait_for_user`. The immediate tool response is not timer completion;
+only the provider's elapsed-wait continuation can route to delivery. A new completed carrier
+instruction starts a fresh wait; placeholders and the timer event do not restart it. The existing
+live guard is first, completed full/disabled/no-message/text-only stop second, elapsed-wait delivery
+third. The separate delivery node generates immediately and invokes native voicemail once with
+`pre_tool_speech=off`. The original message and interruptible delivery remain unchanged. Root
+voicemail remains unavailable; second attempts and unknown attempts retain their original gates.
+No new webhook resource, root prompt, voice/model, common turn setting, consent or window changed.
+
+The provider rejected the proposed five-second timer with HTTP422: its supported minimum is ten
+seconds. Both original versions were freshly confirmed unchanged before the revised dry run. The
+accepted inactive PATCH materialized explicit null labels and any-slot selectors on the three new
+edges; a fresh readback proved those were the only differences, with every protected field intact.
+The reviewed graph now includes those defaults explicitly. The publisher resumed from the exact
+inactive version/hash without repeating that write, then published active v4 once. This is release
+reconciliation, not a broad normalizer or permission to retry ambiguous writes.
+
+Backend recognition covers `off of your call list`, long personal greeting prefixes and invitations
+to leave a quick/brief/detailed message, without treating a recorded return-call promise as live
+deferred contact. Actual later live questions, preferences, callbacks, opt-outs and takeover retain
+priority. The separately approved backend `529484e879a08424fc6c6a199d3d5a5661c0fc1c` is preserved,
+including terminal mailbox delivery-failure precedence and final opt-out precedence.
+
+Exactly two new GET-only defaults are reconciled. A non-array own `agent.subagent_config` with
+exactly `agents=[]`, `self_subagent=null`, and own `dynamic_subagent=null` reduces to the already
+approved empty two-key shape. Partial, configured, malformed or extra-key shapes stay visible.
+For protected platform comparison only, remove an own strictly empty-array
+`platform_settings.workspace_overrides.additional_post_call_webhooks` on an own non-array
+workspace_overrides object. Missing fields stay missing; all other values/paths remain visible.
+These change no provider settings or boundary and preserve every prior exact response recipe.
+The original r33 body/workflow and protected hashes were reproduced before publication. All exact
+30 held positive-duration r33 finals were freshly reverified against final branch/version, current
+phone/row/attempt, owning metrics, duplicates and listing-local windows. R33 remains its original
+interval with 30 genuine calls; total prior production is 182, not true-live or conversion counts.
+
+Fresh row readbacks preserve Samuel7262's already-correct R/Do-not-call and Karyn7239's corrected
+visible voicemail label. Their owning metrics were corrected, and Tyler7269's recorded callback
+promise became final-attempt voicemail with exhausted N and empty cadence. Only six exact cells
+changed; callbacks, opt-outs, takeover, real attempts and every other metric/format were preserved.
+No calls, test calls, messages, queues, post-call replay or retry release was used. Configuration and
+synthetic tests are not proof of organic timing, acoustic silence, completed delivery or conversion.
+The next real r34 cases remain the behavioral verification gate.
 
 ## December 1: Approved Recording Precedence Repair R33
 
