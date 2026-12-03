@@ -107,9 +107,10 @@ export function isCompletedRecordedMailboxGreeting(message: string): boolean {
 export function isCompletedPersonalVoicemailGreeting(message: string): boolean {
   const text = normalizeText(message);
   if (text.includes("?") || /\b(?:my (?:greeting|recording|voicemail) (?:says|said)|i(?:'m| am) (?:here|on the line)|what(?:'s| is) this about|who is this|how (?:can|may) i help|can you hear me)\b/.test(text)) return false;
-  const standardPersonal = /^(?:(?:hi|hello)[.!?, ]+)?(?:this is|you(?:'ve| have) reached)\b/.test(text) &&
+  const personalStart = text.replace(/^(?:hi|hello)[.!?, ]+(?:and )?(?:thank you|thanks)(?: so much)? for calling(?: me)?[.!?, ]+/, '');
+  const standardPersonal = /^(?:(?:hi|hello)[.!?, ]+)?(?:this is|you(?:'ve| have) reached)\b/.test(personalStart) &&
     /\b(?:thank (?:you|you so much)|thanks)\b.{0,30}\b(?:for calling|for your call)\b|\b(?:sorry i missed your call|unable to (?:answer|take)|can't (?:answer|take)|away from (?:my |the )?phone)\b/.test(text) &&
-    /\b(?:please (?:feel free to )?)?leave (?:me |us )?(?:a |your )?(?:message|name|number)\b/.test(text) &&
+    /\b(?:please (?:feel free to )?)?leave (?:me |us )?(?:a |your )?(?:(?:quick|brief|detailed) )?(?:message|voicemail|name|number)\b/.test(text) &&
     /\b(?:call (?:you )?back|give you a call back|return your call|get back to you)\b/.test(text) &&
     /\b(?:thank you|thanks|have a (?:good|great|nice) day|bye(?:-bye)?|goodbye)\b/.test(text);
   const completedReturnGreeting = /^(?:(?:hi|hello)[.!?, ]+)?(?:thank you for calling|thanks for calling|you(?:'ve| have) reached)\b/.test(text) &&

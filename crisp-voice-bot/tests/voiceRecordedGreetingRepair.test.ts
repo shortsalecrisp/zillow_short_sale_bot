@@ -4,7 +4,9 @@ import { isRecordedTextOnlyGreeting, isCompletedRecordedMailboxGreeting, isRecor
 Object.assign(process.env,{BASE_URL:'https://voice.example.com',TELNYX_API_KEY:'synthetic',TELNYX_CALLER_ID:'+12175550100',TELNYX_CONNECTION_ID:'synthetic',TELNYX_OUTBOUND_VOICE_PROFILE_ID:'synthetic',TEST_DESTINATION_NUMBER:'+12175550101'});
 const textOnly="Hi. Thank you for calling. This is Holly Synthetic with Example Realty. Thank you for your interest in any listings that I have listed at this point. If you would like more information on those listings, please send me a text message. That will be the fastest way for me to get you a response. Thanks again. Bye.";
 const personal=["Thank you for calling Kim Synthetic at Community Choice Realty. Please leave your name and number, and I will get back with you as soon as I'm able.",
- "Hi, you have reached Crystal Synthetic, realtor with Example Realty. I'm sorry that I missed your call. Please leave me a detailed message, and I will return your call as soon as possible. Thank you and have a great day."];
+ "Hi, you have reached Crystal Synthetic, realtor with Example Realty. I'm sorry that I missed your call. Please leave me a detailed message, and I will return your call as soon as possible. Thank you and have a great day.",
+ "Hello, and thank you for calling me. You've reached Karyn Synthetic with Example Realty. I apologize, I am away from my phone or helping another client. If you will, please leave your name and number and a brief message, and I will get back to you as soon as possible. For a quicker response, please feel free to text me. Have a fabulous day. Bye-bye.",
+ "Hi. You've reached Tyler Synthetic with Example Realty. I'm away from my phone right now, but if you leave a quick message, I'll give you a call back right away. Thanks."];
 test('completed text-only greeting is recording evidence, never live contact or text permission',async()=>{
   assert.equal(isRecordedTextOnlyGreeting(textOnly),true);
   const {getAuthoritativeTerminalCallResult,getExplicitCallbackConsent,getVoiceContactRequestResult}=await import('../src/lib/elevenLabsPostCall');
@@ -17,11 +19,13 @@ test('completed text-only greeting is recording evidence, never live contact or 
     textOnly.replace('please send me a text message','please leave a message or send me a text message')]) assert.equal(isRecordedTextOnlyGreeting(message),false,message);
 });
 test('completed personal greetings outrank human/gatekeeper and no-response fallbacks',async()=>{
-  const {getAuthoritativeTerminalCallResult}=await import('../src/lib/elevenLabsPostCall');
+  const {getAuthoritativeTerminalCallResult,shouldTreatAsDeferredContact,getExplicitCallbackConsent}=await import('../src/lib/elevenLabsPostCall');
   for(const message of personal){
     assert.equal(isCompletedRecordedMailboxGreeting(message),true);
     assert.equal(isRecordingOrScreeningArtifact([{role:'user',message}]),true);
     assert.equal(getAuthoritativeTerminalCallResult({status:'done',transcript:[{role:'user',message}]},2),'voicemail_reached_final_attempt');
+    assert.equal(shouldTreatAsDeferredContact({status:'done',transcript:[{role:'user',message}]}),false);
+    assert.equal(getExplicitCallbackConsent({status:'done',transcript:[{role:'user',message}]}),undefined);
   }
 });
 test('shared recording recognition prevents false target-live or gatekeeper metrics',async()=>{

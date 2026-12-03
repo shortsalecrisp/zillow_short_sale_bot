@@ -122,6 +122,11 @@ export function comparisonBodyR22(agent) {
 
 export function comparisonPlatformSettings(settings) {
   const result = structuredClone(settings);
+  const workspace = isObject(result) && Object.hasOwn(result, 'workspace_overrides') ? result.workspace_overrides : undefined;
+  if (isObject(workspace) && Object.hasOwn(workspace, 'additional_post_call_webhooks')
+      && Array.isArray(workspace.additional_post_call_webhooks) && workspace.additional_post_call_webhooks.length === 0) {
+    delete workspace.additional_post_call_webhooks;
+  }
   const widget = isObject(result) && Object.hasOwn(result, 'widget') ? result.widget : undefined;
   if (isObject(widget) && Object.hasOwn(widget, 'layout') && widget.layout === 'default') delete widget.layout;
   const labels = isObject(widget) && Object.hasOwn(widget, 'text_contents') ? widget.text_contents : undefined;
@@ -204,6 +209,11 @@ export function comparisonBody(agent) {
     builtInTools.identity_challenge = null;
   }
   const sub = config.subagent_config;
+  if (isObject(sub) && Object.keys(sub).length === 3 && Object.hasOwn(sub, 'dynamic_subagent') && sub.dynamic_subagent === null
+      && Object.hasOwn(sub, 'agents') && Array.isArray(sub.agents) && sub.agents.length === 0
+      && Object.hasOwn(sub, 'self_subagent') && sub.self_subagent === null) {
+    delete sub.dynamic_subagent;
+  }
   if (sub && typeof sub === 'object' && !Array.isArray(sub) && Object.keys(sub).length === 2
       && Object.hasOwn(sub, 'agents') && Array.isArray(sub.agents) && sub.agents.length === 0
       && Object.hasOwn(sub, 'self_subagent') && sub.self_subagent === null) {

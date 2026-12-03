@@ -22,6 +22,18 @@ function newShape(agent) {
 const expected = { ...R8_COMPARISON, sharedHash: digest(comparisonBody(fixture())), workflowHash: digest(fixture().workflow) };
 const allocation = () => ({ meta: { total: 2 }, results: R8_COMPARISON.arms.map(arm => ({ id: arm.branchId, is_archived: false, current_live_percentage: 50 })) });
 
+test('approved December 2 response defaults are exact and nonmutating',()=>{
+  const base=fixture(),fresh=newShape(base);fresh.conversation_config.agent.subagent_config.dynamic_subagent=null;
+  const before=JSON.stringify(fresh);assert.deepEqual(comparisonBody(fresh),comparisonBody(base));assert.equal(JSON.stringify(fresh),before);
+  for(const value of [false,true,0,'null',[],{}, {agent_id:'configured'}]){const a=newShape(base);a.conversation_config.agent.subagent_config.dynamic_subagent=value;assert.notEqual(digest(comparisonBody(a)),digest(comparisonBody(base)));}
+  for(const change of [s=>s.agents.push({id:'configured'}),s=>s.self_subagent={},s=>s.extra=null]){const a=structuredClone(fresh);change(a.conversation_config.agent.subagent_config);assert.notEqual(digest(comparisonBody(a)),digest(comparisonBody(base)));}
+  const settings={workspace_overrides:{additional_post_call_webhooks:[],protected:true}};
+  assert.deepEqual(validator.comparisonPlatformSettings(settings),{workspace_overrides:{protected:true}});assert.deepEqual(settings.workspace_overrides.additional_post_call_webhooks,[]);
+  for(const value of [null,false,true,0,'',{},['configured']]){const a={workspace_overrides:{additional_post_call_webhooks:value}};assert.deepEqual(validator.comparisonPlatformSettings(a),a);}
+  for(const value of [null,false,0,'',[]]){const a={workspace_overrides:value};assert.deepEqual(validator.comparisonPlatformSettings(a),a);}
+  const nested={workspace_overrides:{nested:{additional_post_call_webhooks:[]}}};assert.deepEqual(validator.comparisonPlatformSettings(nested),nested);
+});
+
 test('only an own null conversation max-duration warning is a response default', () => {
   const base=fixture();base.conversation_config.conversation={protected:true};
   const fresh=structuredClone(base);fresh.conversation_config.conversation.max_duration_warning_seconds=null;
