@@ -5868,8 +5868,16 @@ function extractScheduledCallbackReference_(text, referenceAt) {
   });
 }
 
+function normalizeDottedCallbackClock_(text) {
+  if (!/\b(?:call|phone|ring|talk|speak|chat|reschedule)\b/i.test(text)) return text;
+  return text.replace(
+    /(\b(?:at|after|before|around|about|approximately|by|till|until)\s+)(0?[1-9]|1[0-2])\.([0-5]\d)(?![\d%]|\.\d|\s*(?:percent\b|dollars?\b))/gi,
+    "$1$2:$3"
+  );
+}
+
 function extractSameDayCallbackReference_(text) {
-  const raw = normalizeWhitespace_(String(text || ""));
+  const raw = normalizeDottedCallbackClock_(normalizeWhitespace_(String(text || "")));
   const lower = raw.toLowerCase();
   if (!lower) return "";
   if (!/\b(?:call|text|contact|reach out|follow up|get in touch|connect|talk|speak|chat|works?|work|fine|ok|okay|available|free|today|this afternoon|this morning|tonight)\b/.test(lower)) {
@@ -6002,7 +6010,7 @@ function isExplicitDayOrDateCallbackSignal_(text) {
 }
 
 function isSchedulingSignal_(text) {
-  const t = normalizeWhitespace_(String(text || "").toLowerCase());
+  const t = normalizeDottedCallbackClock_(normalizeWhitespace_(String(text || "").toLowerCase()));
 
   if (isConditionalCallSignal_(t) || isSelfInitiatedDeferredContactSignal_(t) ||
       /\b(?:do not|don['\u2019]?t|dont)\s+call\b/.test(t)) return false;
@@ -6054,6 +6062,7 @@ function isConditionalCallSignal_(text) {
 }
 
 function extractCompleteCallbackTiming_(text, referenceAt) {
+  text = normalizeDottedCallbackClock_(normalizeWhitespace_(String(text || "")));
   const date = extractScheduledCallbackReference_(text, referenceAt);
   const clock = String(text || "").match(/\b(?:(?:at|after|before|around|about)\s+)?(?:(?:\d{3,4}|\d{1,2}(?::\d{2})?)\s*(?:a\.?m\.?|p\.?m\.?)|noon|midnight)\b|\b(?:at|after|before|around|about)\s+\d{1,2}(?::\d{2})?\b(?![/-])/i);
   let time = "";
@@ -6074,7 +6083,7 @@ function extractCompleteCallbackTiming_(text, referenceAt) {
 }
 
 function buildSchedulingReply_(inboundText) {
-  const t = normalizeWhitespace_(String(inboundText || ""));
+  const t = normalizeDottedCallbackClock_(normalizeWhitespace_(String(inboundText || "")));
   const lower = t.toLowerCase();
   const timePhrase = extractSchedulingTimePhrase_(t);
 

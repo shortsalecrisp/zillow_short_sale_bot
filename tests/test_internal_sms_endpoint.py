@@ -2548,7 +2548,11 @@ def test_sms_post_opt_out_regulatory_notice_stays_silent_and_routes_compliance(m
     assert duplicate["handoff_type"] == ""
 
 
-def test_sms_compact_same_day_callback_is_persisted_before_reply_cap(monkeypatch):
+@pytest.mark.parametrize(("message", "expected"), [
+    ("can we talk at 430pm?", "4:30 pm"),
+    ("Hi Yes, can you call me around 3.30?", "around 3:30"),
+])
+def test_sms_compact_same_day_callback_is_persisted_before_reply_cap(monkeypatch, message, expected):
     module, sheet, sender = _import_webhook_server(
         monkeypatch,
         sender_result=FakeSendResult(success=True),
@@ -2563,7 +2567,7 @@ def test_sms_compact_same_day_callback_is_persisted_before_reply_cap(monkeypatch
             "token": "secret-token",
             "action": "incoming_sms",
             "phone": "+19542357723",
-            "message": "can we talk at 430pm?",
+            "message": message,
             "message_id": "compact-callback-at-cap-1",
             "received_at": "2026-09-20T12:24:00-04:00",
         },
@@ -2575,9 +2579,9 @@ def test_sms_compact_same_day_callback_is_persisted_before_reply_cap(monkeypatch
     assert body["reply_text"] == ""
     assert body["handoff_needed"] is True
     assert body["call_booking_status"] == "scheduled_callback"
-    assert body["callback_time"] == "4:30 pm"
+    assert body["callback_time"] == expected
     assert sheet.rows[2][37] == "yes"
-    assert sheet.rows[2][38] == "4:30 pm"
+    assert sheet.rows[2][38] == expected
     assert sheet.rows[2][29] == ""
     assert sheet.rows[2][30] == ""
     assert sheet.rows[2][31] == ""
@@ -2585,6 +2589,10 @@ def test_sms_compact_same_day_callback_is_persisted_before_reply_cap(monkeypatch
     assert module._sms_extract_same_day_callback_reference("can we talk at 1360pm?") == ""
     assert module._sms_is_scheduled_callback("can we talk at 1360pm?") is False
     assert module._sms_extract_same_day_callback_reference("call me at 9109653013") == ""
+    assert module._sms_complete_callback_reference("Call me tomorrow after 3.30 PM Eastern") == "Tomorrow after 3:30 PM Eastern"
+    for text in ("The fee is $3.30", "Call me about the $3.30 fee", "Call me about version 3.30.1", "Can you call me around 3.90?"):
+        assert "3:30" not in module._sms_complete_callback_reference(text)
+        assert "3:90" not in module._sms_complete_callback_reference(text)
 
 
 def test_sms_compound_opt_outs_are_suppressed_without_false_positive(monkeypatch):

@@ -547,6 +547,16 @@ test('callback keeps the date, timing qualifier, and timezone', () => {
   assert.match(h.state.callback_time, /Tomorrow after 2\s*pm Eastern/i);
 });
 
+test('dot-delimited callback preserves minutes without treating prices or versions as times', () => {
+  const {h, r} = answer('Hi Yes, can you call me around 3.30?');
+  assert.equal(r.handoff_needed, true);
+  assert.equal(h.state.callback_time, 'around 3:30');
+  assert.equal(h.evaluate('extractCompleteCallbackTiming_("Call me tomorrow after 3.30 PM Eastern")'), 'Tomorrow after 3:30 pm Eastern');
+  for (const text of ['The fee is $3.30', 'Call me about the $3.30 fee', 'Call me about version 3.30.1', 'Can you call me around 3.90?']) {
+    assert.doesNotMatch(h.evaluate(`extractCompleteCallbackTiming_(${JSON.stringify(text)})`), /3:(?:30|90)/);
+  }
+});
+
 test('compact same-day callback outranks the auto-reply cap, persists timing, and cancels a queued voice retry', () => {
   const {h, r} = answer('can we talk at 430pm?', {
     auto_reply_count: 3,

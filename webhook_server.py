@@ -6603,8 +6603,20 @@ def _sms_extract_scheduled_callback_reference(value: Any, reference_at: Any = No
     return reference.title()
 
 
+def _sms_normalize_dotted_callback_clock(text: str) -> str:
+    if not re.search(r"\b(?:call|phone|ring|talk|speak|chat|reschedule)\b", text, re.IGNORECASE):
+        return text
+    return re.sub(
+        r"(\b(?:at|after|before|around|about|approximately|by|till|until)\s+)"
+        r"(0?[1-9]|1[0-2])\.([0-5]\d)(?![\d%]|\.\d|\s*(?:percent\b|dollars?\b))",
+        r"\1\2:\3",
+        text,
+        flags=re.IGNORECASE,
+    )
+
+
 def _sms_extract_same_day_callback_reference(value: Any) -> str:
-    text = _sms_normalize_whitespace(value)
+    text = _sms_normalize_dotted_callback_clock(_sms_normalize_whitespace(value))
     lower = text.lower()
     if not lower:
         return ""
@@ -6664,7 +6676,7 @@ def _sms_normalize_callback_clock(value: Any) -> str:
 
 
 def _sms_complete_callback_reference(value: Any, reference_at: Any = None) -> str:
-    text = _sms_normalize_whitespace(value)
+    text = _sms_normalize_dotted_callback_clock(_sms_normalize_whitespace(value))
     date = _sms_extract_scheduled_callback_reference(text, reference_at)
     time = re.search(
         r"\b(?:(?:at|after|before|around|about)\s+)?"
