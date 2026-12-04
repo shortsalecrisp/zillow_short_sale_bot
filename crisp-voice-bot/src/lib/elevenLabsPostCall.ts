@@ -1351,6 +1351,7 @@ export function shouldTreatAsNotInterested(conversation: ElevenLabsConversation)
       if (!next.message || !hasMeaningfulSpokenContent(next.message)) continue;
       if (next.role !== "user" || !liveMessages.has(next.message)) return false;
       const answer = normalizeText(next.message).replace(/^(?:(?:u[hm]+|oh|n-)[, ]*)/, "");
+      if (helpQuestion && /^(?:no|nope)[, ]+it(?:['’]s| is) fine(?:[,.! ]+(?:thanks|thank you))?[.! ]*$/.test(answer)) return true;
       // A direct answer naming active short-sale coverage closes this offer.
       // A domain with no short-sale meaning or a compound request does not.
       if (helpQuestion && /^(?:no[, ]+)?(?:i(?:'m| am)|we(?:'re| are)) (?:already )?(?:using|working with) (?:shortsale\.co|(?:a|an|our|my) (?:own )?short[- ]sale (?:coordinator|negotiator|processor))(?:[,. ]+(?:thanks|thank you))?[.! ]*$/.test(answer)) return true;

@@ -32,7 +32,7 @@ test("carrier and office mailboxes override generic disconnects, not a later liv
   for (const turns of [
     [user("..."), user("Please leave your message for 812-896-7809.")],
     [user("Please leave your message for 812-896-7809."), user("Nothing has been recorded. Record your message after the tone. Simply hang up when done, or for delivery options, press the pound sign."), user("Thank you for calling. Goodbye.")],
-    [user("Thank you so much for calling the office of Dayton Schrader. We are so sorry that we missed your call. If you would leave your name, phone number, purpose of your call, and property information, we will get back to you as soon as possible. Thank you and have a great day."), user("Leave your message at the tone. Press # when finished.")],
+    [user("Thank you so much for calling the Example Group, brokered by Example Realty, LLC, and the office of Alex Example. We are so sorry that we missed your call, but your call is very important to us. So if you would be so kind as to leave your name, phone number, purpose of your call, and property information, we will get back to you as soon as possible. Thank you so much, and have a great day."), user("Leave your message at the tone. Press # when finished.")],
     [user("Hi, this is Marian. For a quick answer, please send me a text or leave me a voicemail, and I will get back to you as soon as possible. Have a great day.")],
   ]) {
     const final = receipt(turns);
@@ -46,6 +46,28 @@ test("carrier and office mailboxes override generic disconnects, not a later liv
     assert.ok(api.getExplicitCallbackConsent(human));
     assert.equal(api.getAuthoritativeTerminalCallResult(receipt([...turns,user("Hello, this is the listing agent. Take me off your call list.")]),2),"do_not_call");
   }
+});
+
+test("a concise answer to the lender-help question wins over generic disconnect", async () => {
+  const api = await import("../src/lib/elevenLabsPostCall");
+  const classify = (answer: string, question = "Would help with lender paperwork or calls be useful for this listing?") =>
+    api.getAuthoritativeTerminalCallResult({
+      status: "done",
+      metadata: {termination_reason: "Client disconnected: 1000"},
+      transcript: [
+        {role: "user", message: "Hello. This is Alex."},
+        {role: "agent", message: "Hi, this is Maya with Crisp Short Sales. We help with short-sale lender paperwork. Is 123 Main Street your listing?"},
+        {role: "user", message: "Yes."},
+        {role: "agent", message: question},
+        {role: "user", message: answer},
+        {role: "agent", message: "Understood. Thanks for letting me know."},
+        {role: "user", message: "..."},
+        {role: "user", message: "Can I clean up the"},
+      ],
+    }, 1, {firstName: "Alex"});
+  assert.equal(classify("No, it's fine."), "answered_not_interested");
+  assert.notEqual(classify("No, it's fine, but can you tell me what you charge?"), "answered_not_interested");
+  assert.notEqual(classify("No, it's fine.", "Can you hear me?"), "answered_not_interested");
 });
 
 test("final opt-out and the carrier's recording result control terminal disposition", async () => {
