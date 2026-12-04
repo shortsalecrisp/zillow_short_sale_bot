@@ -1,8 +1,31 @@
 # Uniform Conversion Comparison
 
-Current production script revision is r34. The owner ended the 50/50 experiment on November 25
+Current production script revision is r35. The owner ended the 50/50 experiment on November 25
 and selected v4 Turbo for all new conversations. This is an owner decision, not a proven
 statistical winner. Earlier releases and the closed comparison remain historical and are never pooled.
+
+## December 4: Mailbox Recording-Ready Repair R35
+
+The paired workflow release keeps the first-attempt ten-second settling timer for an ordinary
+invitation, but never restarts it. A completed carrier recording-ready instruction after the
+established greeting advances to the native voicemail tool, including a completed "Nothing has
+been recorded. Record your message after the tone" prompt. Live interruptions and completed
+stop notices retain priority; incomplete recordings do not authorize delivery. A voicemail
+invitation alongside a text option is not text-only. The deterministic second-attempt silent
+route, unknown-attempt hold, original message, root prompt, provider audio and consent are unchanged.
+Final outcome parsing recognizes completed carrier and office mailboxes without treating their
+return-call promises as consent or overriding a later genuine live exchange.
+
+Paired final readback established `2026-12-04T14:01:31.139Z`; exclude the transition second.
+Release `maya_v4_production_20261204_r35`, policy `maya-v4-production-20261204-r35`.
+Flash 0%: `agtvrsn_1701m90nr1v0edfsq3vm7qc3cs04`;
+v4 100%: `agtvrsn_4001m90nr6xqfmnbqgf7m5akz87w`.
+Shared hash `d23c764303c7ef4b1ea9f4a0e06440ecbea0beb04c13043ddb9cae47363d76a1`;
+workflow hash `d6c9f6b59e6d103a44214ae9b09a79ce01777f01d0510108748c373a1f36862c`.
+The three-GET verifier now pins the original protected platform digest, allowing only the six
+own strictly-null launcher style fields at `platform_settings.widget.styles` for that digest.
+Non-null, nested, malformed and unrelated fields remain visible. The separate hold-audio GET is unchanged.
+These readbacks are not real-call playback or delivery proof.
 
 ## December 2: Approved Bounded Mailbox Repair R34
 

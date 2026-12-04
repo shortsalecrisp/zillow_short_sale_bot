@@ -87,12 +87,26 @@ export const R8_COMPARISON = {
   ...R33_PRODUCTION,
   cohort: 'maya_v4_production_20261202_r34',
   startedAt: '2026-12-03T03:28:55.125Z',
-  endedAt: null,
+  endedAt: '2026-12-04T14:01:31.139Z',
   sharedHash: 'a1644cdf5dc5c5ce16838b89e9129df43396147b43dfb6fb35e814be33dcffab',
   workflowHash: 'b6463bb979f55689b1895d1793043064be72aedebe25366cb15aea26f2f3ca0d',
   arms: [
     {...R33_PRODUCTION.arms[0],versionId:'agtvrsn_0201m8wz1wegf3csnvhj81sk5rwf'},
     {...R33_PRODUCTION.arms[1],versionId:'agtvrsn_3101m8wz5acreg5s8qeew1hed34b'},
+  ],
+};
+
+export const R35_PRODUCTION = {
+  ...R8_COMPARISON,
+  cohort: 'maya_v4_production_20261204_r35',
+  startedAt: '2026-12-04T14:01:31.139Z',
+  endedAt: null,
+  sharedHash: 'd23c764303c7ef4b1ea9f4a0e06440ecbea0beb04c13043ddb9cae47363d76a1',
+  workflowHash: 'd6c9f6b59e6d103a44214ae9b09a79ce01777f01d0510108748c373a1f36862c',
+  protectedPlatformHash: 'a94b7dd567e8d647b306ca177adc9a8cb07037a59c6b939c047610c9f2d20434',
+  arms: [
+    {...R8_COMPARISON.arms[0],versionId:'agtvrsn_1701m90nr1v0edfsq3vm7qc3cs04'},
+    {...R8_COMPARISON.arms[1],versionId:'agtvrsn_4001m90nr6xqfmnbqgf7m5akz87w'},
   ],
 };
 
@@ -110,6 +124,22 @@ const approvedNullWidgetLabels = [
   'voice_mode_label', 'text_mode_label', 'thinking_status', 'carousel_previous',
   'carousel_next', 'new_message', 'new_messages',
 ];
+const approvedNullLauncherStyles = [
+  'launcher_base', 'launcher_base_hover', 'launcher_base_active',
+  'launcher_base_border', 'launcher_base_subtle', 'launcher_base_primary',
+];
+
+export function withoutNullLauncherStyles(settings) {
+  const result = structuredClone(settings);
+  const widget = isObject(result) && Object.hasOwn(result, 'widget') ? result.widget : undefined;
+  const styles = isObject(widget) && Object.hasOwn(widget, 'styles') ? widget.styles : undefined;
+  if (isObject(styles)) {
+    for (const key of approvedNullLauncherStyles) {
+      if (Object.hasOwn(styles, key) && styles[key] === null) delete styles[key];
+    }
+  }
+  return result;
+}
 
 export function comparisonAvailabilityTool(config) {
   const result = structuredClone(config);
@@ -134,7 +164,7 @@ export function comparisonBodyR22(agent) {
 }
 
 export function comparisonPlatformSettings(settings) {
-  const result = structuredClone(settings);
+  const result = withoutNullLauncherStyles(settings);
   const workspace = isObject(result) && Object.hasOwn(result, 'workspace_overrides') ? result.workspace_overrides : undefined;
   if (isObject(workspace) && Object.hasOwn(workspace, 'additional_post_call_webhooks')
       && Array.isArray(workspace.additional_post_call_webhooks) && workspace.additional_post_call_webhooks.length === 0) {
@@ -252,7 +282,7 @@ export function validateComparison(agents, allocation, expected = R28_COMPARISON
   return validatePinnedAllocation(agents, allocation, expected, [50, 50]);
 }
 
-export function validateV4Production(agents, allocation, expected = R8_COMPARISON) {
+export function validateV4Production(agents, allocation, expected = R35_PRODUCTION) {
   return { ...validatePinnedAllocation(agents, allocation, expected, [0, 100]), mode: 'v4_production',
     productionStartedAt: '2026-11-25T17:40:58.963Z', comparisonEndedAt: '2026-11-25T17:40:58.101Z' };
 }
@@ -278,6 +308,10 @@ function validatePinnedAllocation(agents, allocation, expected, percentages) {
     bodies.push(body);
     assert.equal(digest(body), expected.sharedHash, `${arm.name}: shared configuration digest mismatch`);
     assert.equal(digest(body.workflow), expected.workflowHash, `${arm.name}: workflow digest mismatch`);
+    if (expected.protectedPlatformHash) {
+      assert.equal(digest(withoutNullLauncherStyles(agent.platform_settings)), expected.protectedPlatformHash,
+        `${arm.name}: protected platform digest mismatch`);
+    }
     return { name: arm.name, branchId: agent.branch_id, versionId: agent.version_id,
       ttsModel: arm.ttsModel, trafficPercent: percentages[index], sharedHash: digest(body), workflowHash: digest(body.workflow) };
   });
@@ -295,7 +329,7 @@ export async function verifyLiveComparison({ apiKey, expected = R28_COMPARISON }
   return verifyLivePinnedAllocation({ apiKey, expected }, validateComparison, fetcher);
 }
 
-export async function verifyLiveV4Production({ apiKey, expected = R8_COMPARISON }, fetcher = fetch) {
+export async function verifyLiveV4Production({ apiKey, expected = R35_PRODUCTION }, fetcher = fetch) {
   return verifyLivePinnedAllocation({ apiKey, expected }, validateV4Production, fetcher);
 }
 

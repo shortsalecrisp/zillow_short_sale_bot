@@ -2,6 +2,23 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as validator from '../src/scripts/verifyElevenLabsComparison.mjs';
 import { comparisonBody, comparisonWorkflow, digest, DISABLED_NOISY_ENVIRONMENT_MESSAGE, R8_COMPARISON, validateComparison, verifyLiveComparison } from '../src/scripts/verifyElevenLabsComparison.mjs';
+import {withoutNullLauncherStyles} from '../src/scripts/verifyElevenLabsComparison.mjs';
+
+test('only the six exact own null widget style defaults are ignored',()=>{
+  const styles={launcher_base:null,launcher_base_hover:null,launcher_base_active:null,launcher_base_border:null,
+    launcher_base_subtle:null,launcher_base_primary:null,launcher_other:null,nested:{launcher_base:null}};
+  const input={widget:{styles},launcher_base:null};
+  assert.deepEqual(withoutNullLauncherStyles(input),{widget:{styles:{launcher_other:null,nested:{launcher_base:null}}},launcher_base:null});
+  assert.equal(Object.keys(styles).length,8);
+  for(const value of [undefined,false,0,'',{},[],['configured']]){
+    const configured={widget:{styles:{launcher_base:value}}};
+    assert.deepEqual(withoutNullLauncherStyles(configured),configured);
+  }
+  for(const malformed of [null,[],false,0,'']) {
+    const input={widget:{styles:malformed}};
+    assert.deepEqual(withoutNullLauncherStyles(input),input);
+  }
+});
 
 function fixture(index = 0) {
   const arm = R8_COMPARISON.arms[index];

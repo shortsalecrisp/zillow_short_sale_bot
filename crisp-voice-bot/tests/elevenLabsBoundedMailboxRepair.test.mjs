@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {applyBoundedMailboxWorkflow,applyBoundedMailboxRepair,boundedMailboxProtectedHashes,MAILBOX_SETTLE_SECONDS} from '../src/scripts/elevenLabsBoundedMailboxRepair.mjs';
+import {applyMailboxReadyWorkflow,mailboxReadyProtectedHashes} from '../src/scripts/elevenLabsMailboxReadyRepair.mjs';
 function fixture(){
  const vm={type:'system',name:'voicemail_detection',description:'old',pre_tool_speech:'auto',disable_interruptions:false,interruption_mode:'allow',params:{system_tool_type:'voicemail_detection',voicemail_message:'{{voicemailMessage}}'}};
  const first={type:'override_agent',entry_behavior:'wait_for_user',allow_interruptions_on_entry:true,edge_order:['first_voicemail_live','first_voicemail_recording_stop'],position:{x:80,y:750},conversation_config:{turn:{initial_wait_time:3,turn_timeout:3},agent:{prompt:{prompt:'old',tool_ids:[],built_in_tools:{skip_turn:null,voicemail_detection:vm}}}}};
@@ -24,4 +25,23 @@ test('r34 first attempt uses a native bounded silent timer before a speech-free 
  assert.equal(delivery.entry_behavior,'generate_immediately');const vm=delivery.conversation_config.agent.prompt.built_in_tools.voicemail_detection;assert.equal(vm.pre_tool_speech,'off');assert.equal(vm.params.voicemail_message,'{{voicemailMessage}}');assert.equal(vm.interruption_mode,'allow');assert.equal(delivery.conversation_config.agent.prompt.built_in_tools.skip_turn,null);
  assert.equal(b.workflow.edges.mailbox_wait_live.forward_condition.condition,a.workflow.edges.first_voicemail_live.forward_condition.condition);assert.equal(b.workflow.edges.mailbox_wait_stop.forward_condition.condition,a.workflow.edges.first_voicemail_recording_stop.forward_condition.condition);
  assert.throws(()=>applyBoundedMailboxWorkflow(b),/Pinned r33/);assert.throws(()=>applyBoundedMailboxRepair(a,'protected root'),/Exact normalized r33/);
+});
+
+test('r35 keeps a single wait and advances a completed carrier prompt without touching attempt gates',()=>{
+ const r34=applyBoundedMailboxWorkflow(fixture());
+ for(const listener of ['opening_listener','main_conversation','short_listing_recovery']){
+   for(const kind of ['recorded_no_voicemail_exit','mailbox_dispatch'])r34.workflow.edges[listener+'_to_'+kind]={
+     target:kind,forward_condition:{type:'llm',condition:'Protected existing guard.'}
+   };
+ }
+ const r35=applyMailboxReadyWorkflow(r34),w=r35.workflow,wait=w.nodes.first_attempt_mailbox_wait;
+ assert.deepEqual(mailboxReadyProtectedHashes(r35),mailboxReadyProtectedHashes(r34));
+ assert.deepEqual(w.edges.mailbox_dispatch_second,r34.workflow.edges.mailbox_dispatch_second);
+ assert.deepEqual(w.edges.mailbox_dispatch_unknown,r34.workflow.edges.mailbox_dispatch_unknown);
+ assert.deepEqual(w.edges.mailbox_wait_live,r34.workflow.edges.mailbox_wait_live);
+ assert.deepEqual(wait.edge_order,['mailbox_wait_live','mailbox_wait_stop','mailbox_wait_complete']);
+ assert.match(wait.conversation_config.agent.prompt.prompt,/Never call a second timer/);
+ assert.match(w.edges.mailbox_wait_complete.forward_condition.condition,/Nothing has been recorded/);
+ assert.match(w.edges.opening_listener_to_recorded_no_voicemail_exit.forward_condition.condition,/never text-only/);
+ assert.equal(w.nodes.first_attempt_voicemail.conversation_config.agent.prompt.built_in_tools.voicemail_detection.pre_tool_speech,'off');
 });

@@ -96,18 +96,33 @@ export function isRecordedTextOnlyGreeting(message: string): boolean {
   const recordedContext = /\b(?:thank you for (?:calling|your interest)|thanks for calling)\b/.test(text) &&
     /\b(?:fastest|faster|quickest|quicker)\b.{0,70}\b(?:response|respond|get (?:back|you))\b/.test(text);
   const farewell = /\b(?:bye(?:-bye)?|goodbye|have a (?:good|great|nice) day)[.! ]*$/.test(text);
-  const messageInvitation = /\bleave\b.{0,40}\b(?:message|name|number)\b/.test(text);
+  const messageInvitation = /\bleave\b.{0,40}\b(?:voice ?mail|message|name|number)\b/.test(text);
   return greeting && textInstruction && recordedContext && farewell && !messageInvitation;
 }
 
 export function isCompletedRecordedMailboxGreeting(message: string): boolean {
-  return isRecordedNoVoicemailGreeting(message) || isRecordedTextOnlyGreeting(message) || isCompletedPersonalVoicemailGreeting(message);
+  return isRecordedNoVoicemailGreeting(message) || isRecordedTextOnlyGreeting(message) ||
+    isCarrierMailboxInvitation(message) || isCompletedPersonalVoicemailGreeting(message);
+}
+
+function isCarrierMailboxInvitation(message: string): boolean {
+  const text = normalizeText(message);
+  return /^please leave your message for (?:\+?[\d ()-]{7,}|[a-z][a-z' -]{1,60})[.! ]*$/.test(text) ||
+    /^(?:(?:nothing has been recorded[.! ]+)?(?:please )?record your message after the tone|(?:please )?leave your message at the tone)(?:[.! ]*$|[.! ]+(?:simply hang up|press (?:#|pound)|when you have finished recording)\b|[.! ]+press #)/.test(text);
 }
 
 export function isCompletedPersonalVoicemailGreeting(message: string): boolean {
   const text = normalizeText(message);
   if (text.includes("?") || /\b(?:my (?:greeting|recording|voicemail) (?:says|said)|i(?:'m| am) (?:here|on the line)|what(?:'s| is) this about|who is this|how (?:can|may) i help|can you hear me)\b/.test(text)) return false;
   const personalStart = text.replace(/^(?:hi|hello)[.!?, ]+(?:and )?(?:thank you|thanks)(?: so much)? for calling(?: me)?[.!?, ]+/, '');
+  const textOrVoicemail = /^(?:(?:hi|hello)[.!?, ]+)?this is\b/.test(text) &&
+    /\b(?:text me|send me (?:a )?text) or leave me a (?:voice ?mail|message)\b/.test(text) &&
+    /\b(?:i(?:'ll| will) get back to you|i(?:'ll| will) return your call)\b/.test(text) &&
+    /\b(?:have a (?:good|great|nice) day|thank you|goodbye)[.! ]*$/.test(text);
+  const officeGreeting = /^(?:thank you(?: so much)?|thanks) for calling\b/.test(text) &&
+    /\b(?:sorry (?:that )?we missed your call|we are (?:not available|on the other line))\b/.test(text) &&
+    /\bleave (?:us |me )?your (?:name|phone number|number|message)\b/.test(text) &&
+    /\bwe(?:'ll| will) (?:return your call|get back to you|call you back)\b/.test(text);
   const standardPersonal = /^(?:(?:hi|hello)[.!?, ]+)?(?:this is|you(?:'ve| have) reached)\b/.test(personalStart) &&
     /\b(?:thank (?:you|you so much)|thanks)\b.{0,30}\b(?:for calling|for your call)\b|\b(?:sorry i missed your call|unable to (?:answer|take)|can't (?:answer|take)|away from (?:my |the )?phone)\b/.test(text) &&
     /\b(?:please (?:feel free to )?)?leave (?:me |us )?(?:a |your )?(?:(?:quick|brief|detailed) )?(?:message|voicemail|name|number)\b/.test(text) &&
@@ -120,7 +135,7 @@ export function isCompletedPersonalVoicemailGreeting(message: string): boolean {
   const awayFromPhoneGreeting = /\b(?:i(?:'m| am) away from my phone|i(?:'m| am) helping another client)\b/.test(text) &&
     /\bplease leave (?:me )?(?:your |a )?(?:message|name|phone number|number)\b/.test(text) &&
     /\bi(?:'ll| will) (?:get back to you|return your call|give you a call back|call you back)\b/.test(text);
-  return standardPersonal || completedReturnGreeting || awayFromPhoneGreeting;
+  return textOrVoicemail || officeGreeting || standardPersonal || completedReturnGreeting || awayFromPhoneGreeting;
 }
 
 export function hasTerminalMailboxDeliveryFailure(transcript: readonly { role?: string; message?: string | null }[]): boolean {
@@ -233,6 +248,8 @@ export function isRecordingOrScreeningArtifact(
   }
   const humanAfterAutomation = messages.slice(lastAutomationIndex + 1).some((message, offset) =>
     isLikelyHumanMessage(message) &&
+    !(lastAutomationIndex >= 0 && isCarrierMailboxInvitation(messages[lastAutomationIndex]) &&
+      /^(?:thank you|thanks) for calling[.! ]+(?:goodbye|bye)[.! ]*$/.test(normalizeText(message))) &&
     !(isScreeningNameEcho(message) && messages.slice(0, lastAutomationIndex + 1).some(earlier =>
       isClippedScreeningInstruction(earlier) || /\b(?:record|state) (?:your )?name\b/i.test(earlier))) &&
     !isRepeatedPhoneMenuFragment(message, messages.slice(0, lastAutomationIndex + 1 + offset)) &&

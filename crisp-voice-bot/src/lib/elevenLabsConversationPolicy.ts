@@ -1,4 +1,4 @@
-export const VOICE_CONVERSATION_POLICY_VERSION = "maya-v4-production-20261202-r34";
+export const VOICE_CONVERSATION_POLICY_VERSION = "maya-v4-production-20261204-r35";
 
 export const VOICE_OPENING_SCRIPT = "Hi, this is {{assistantName}} with Crisp Short Sales. We help with short-sale lender paperwork. Is {{streetAddress}} your listing?";
 export const VOICE_SHORT_LISTING_RECOVERY = "Is {{streetAddress}} your listing?";

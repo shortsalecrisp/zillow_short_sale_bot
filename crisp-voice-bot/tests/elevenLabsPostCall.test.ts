@@ -22,6 +22,32 @@ process.env.ALERT_EMAIL_TO = "";
 
 const originalAdapter = axios.defaults.adapter;
 
+test("carrier and office mailboxes override generic disconnects, not a later live exchange", async () => {
+  const api = await import("../src/lib/elevenLabsPostCall");
+  const user = (message: string) => ({role:"user", message});
+  const agent = (message: string) => ({role:"agent", message});
+  const receipt = (transcript: ReturnType<typeof user>[]) => ({
+    status:"done", metadata:{ termination_reason:"Client disconnected: 1000" }, transcript,
+  });
+  for (const turns of [
+    [user("..."), user("Please leave your message for 812-896-7809.")],
+    [user("Please leave your message for 812-896-7809."), user("Nothing has been recorded. Record your message after the tone. Simply hang up when done, or for delivery options, press the pound sign."), user("Thank you for calling. Goodbye.")],
+    [user("Thank you so much for calling the office of Dayton Schrader. We are so sorry that we missed your call. If you would leave your name, phone number, purpose of your call, and property information, we will get back to you as soon as possible. Thank you and have a great day."), user("Leave your message at the tone. Press # when finished.")],
+    [user("Hi, this is Marian. For a quick answer, please send me a text or leave me a voicemail, and I will get back to you as soon as possible. Have a great day.")],
+  ]) {
+    const final = receipt(turns);
+    assert.equal(api.getAuthoritativeTerminalCallResult(final, 1), "voicemail_reached");
+    assert.equal(api.getAuthoritativeTerminalCallResult(final, 2), "voicemail_reached_final_attempt");
+    assert.equal(api.shouldTreatAsAgentHungUp(final), false);
+    assert.equal(api.getExplicitCallbackConsent(final), undefined);
+    const human = receipt([...turns,user("Hello, this is the listing agent. What is this about?"),
+      agent("Could Yoni call you back?"),user("Yes, please call me back.")]);
+    assert.equal(api.shouldTreatAsVoicemail(human), false);
+    assert.ok(api.getExplicitCallbackConsent(human));
+    assert.equal(api.getAuthoritativeTerminalCallResult(receipt([...turns,user("Hello, this is the listing agent. Take me off your call list.")]),2),"do_not_call");
+  }
+});
+
 test("final opt-out and the carrier's recording result control terminal disposition", async () => {
   const { getAuthoritativeTerminalCallResult } = await import("../src/lib/elevenLabsPostCall");
   const classify = (messages: string[], attempt = 1) => getAuthoritativeTerminalCallResult({
