@@ -4,6 +4,21 @@ Current production script revision is r35. The owner ended the 50/50 experiment 
 and selected v4 Turbo for all new conversations. This is an owner decision, not a proven
 statistical winner. Earlier releases and the closed comparison remain historical and are never pooled.
 
+## December 5: R35 provider readback normalization
+
+Owner-approved, verifier-only exceptions apply to the exact r35 production cohort and do not
+change either provider version, 0/100 allocation, the phase boundary, or the original hashes.
+The r35 validator reconciles these exact own fields from cloned readbacks:
+
+- `conversation_config.agent.prompt.procedures` with exactly `max_active_procedures: 5` and `loading_rules: null`.
+- `platform_settings.widget.start_collapsed` equal to `"never"`.
+- `platform_settings.workspace_overrides.webhooks.include_envelope` equal to boolean `true`.
+
+Configured values, malformed or nested lookalikes, and unrelated fields are still checked.
+Admission still requires both provider branch/version pins, exact allocation, the shared and
+workflow hashes, protected platform and cross-arm parity, separate shared audio verification,
+and a genuine matching final call receipt. Admit r35 receipts into the r35 production cohort only.
+
 ## December 4: Mailbox Recording-Ready Repair R35
 
 The paired workflow release keeps the first-attempt ten-second settling timer for an ordinary
@@ -22,8 +37,8 @@ Flash 0%: `agtvrsn_1701m90nr1v0edfsq3vm7qc3cs04`;
 v4 100%: `agtvrsn_4001m90nr6xqfmnbqgf7m5akz87w`.
 Shared hash `d23c764303c7ef4b1ea9f4a0e06440ecbea0beb04c13043ddb9cae47363d76a1`;
 workflow hash `d6c9f6b59e6d103a44214ae9b09a79ce01777f01d0510108748c373a1f36862c`.
-The three-GET verifier now pins the original protected platform digest, allowing only the six
-own strictly-null launcher style fields at `platform_settings.widget.styles` for that digest.
+The release pinned the original protected platform digest with six approved own strictly-null
+launcher style exceptions at `platform_settings.widget.styles`. The December 5 additions are listed above.
 Non-null, nested, malformed and unrelated fields remain visible. The separate hold-audio GET is unchanged.
 These readbacks are not real-call playback or delivery proof.
 

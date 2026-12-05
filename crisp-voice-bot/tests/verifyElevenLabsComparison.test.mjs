@@ -39,6 +39,42 @@ function newShape(agent) {
 const expected = { ...R8_COMPARISON, sharedHash: digest(comparisonBody(fixture())), workflowHash: digest(fixture().workflow) };
 const allocation = () => ({ meta: { total: 2 }, results: R8_COMPARISON.arms.map(arm => ({ id: arm.branchId, is_archived: false, current_live_percentage: 50 })) });
 
+test('r35 verification reconciles only the three approved provider readback shapes', () => {
+  const baseline = [fixture(), fixture(1)];
+  for (const [i, agent] of baseline.entries()) {
+    agent.version_id = validator.R35_PRODUCTION.arms[i].versionId;
+    agent.platform_settings = { widget: { keep: 1 }, workspace_overrides: { webhooks: { send_audio: false } } };
+  }
+  const pinned = { ...validator.R35_PRODUCTION, sharedHash: digest(comparisonBody(baseline[0])),
+    workflowHash: digest(baseline[0].workflow), protectedPlatformHash: digest(baseline[0].platform_settings) };
+  const split = allocation();
+  split.results.forEach((branch, i) => { branch.current_live_percentage = i * 100; });
+  const getFresh = () => structuredClone(baseline).map(agent => {
+    agent.conversation_config.agent.prompt.procedures = { max_active_procedures: 5, loading_rules: null };
+    agent.platform_settings.widget.start_collapsed = 'never';
+    agent.platform_settings.workspace_overrides.webhooks.include_envelope = true;
+    return agent;
+  });
+  const fresh = getFresh(), snapshot = structuredClone(fresh);
+  assert.equal(validator.validateV4Production(fresh, split, pinned).ok, true);
+  assert.deepEqual(fresh, snapshot);
+  assert.throws(() => validator.validateV4Production(fresh, split, { ...pinned, cohort: 'other' }), /configuration digest/);
+  for (const change of [
+    a => { a.conversation_config.agent.prompt.procedures.max_active_procedures = 6; },
+    a => { a.conversation_config.agent.prompt.procedures.loading_rules = []; },
+    a => { a.conversation_config.agent.prompt.procedures.extra = null; },
+    a => { a.platform_settings.widget.start_collapsed = 'always'; },
+    a => { a.platform_settings.widget.extra = { start_collapsed: 'never' }; },
+    a => { a.platform_settings.workspace_overrides.webhooks.include_envelope = false; },
+    a => { a.platform_settings.workspace_overrides.webhooks.include_envelope = 'true'; },
+    a => { a.platform_settings.workspace_overrides.webhooks.send_audio = true; },
+  ]) {
+    const changed = getFresh();
+    changed.forEach(change);
+    assert.throws(() => validator.validateV4Production(changed, split, pinned), /configuration digest|protected platform digest/);
+  }
+});
+
 test('approved December 2 response defaults are exact and nonmutating',()=>{
   const base=fixture(),fresh=newShape(base);fresh.conversation_config.agent.subagent_config.dynamic_subagent=null;
   const before=JSON.stringify(fresh);assert.deepEqual(comparisonBody(fresh),comparisonBody(base));assert.equal(JSON.stringify(fresh),before);

@@ -287,6 +287,32 @@ export function validateV4Production(agents, allocation, expected = R35_PRODUCTI
     productionStartedAt: '2026-11-25T17:40:58.963Z', comparisonEndedAt: '2026-11-25T17:40:58.101Z' };
 }
 
+// December 5 owner approval: these exact provider readback defaults apply
+// only to r35 verification. They leave the original release pins intact.
+function normalizeR35PromptDefaults(body) {
+  const prompt = body.conversation_config.agent.prompt;
+  const procedures = prompt.procedures;
+  if (Object.hasOwn(prompt, 'procedures') && isObject(procedures) && Object.keys(procedures).length === 2 &&
+      Object.hasOwn(procedures, 'max_active_procedures') && procedures.max_active_procedures === 5 &&
+      Object.hasOwn(procedures, 'loading_rules') && procedures.loading_rules === null) {
+    delete prompt.procedures;
+  }
+}
+
+function normalizeR35PlatformDefaults(settings) {
+  if (!isObject(settings)) return settings;
+  const widget = Object.hasOwn(settings, 'widget') ? settings.widget : undefined;
+  if (isObject(widget) && Object.hasOwn(widget, 'start_collapsed') && widget.start_collapsed === 'never') {
+    delete widget.start_collapsed;
+  }
+  const workspace = Object.hasOwn(settings, 'workspace_overrides') ? settings.workspace_overrides : undefined;
+  const webhooks = isObject(workspace) && Object.hasOwn(workspace, 'webhooks') ? workspace.webhooks : undefined;
+  if (isObject(webhooks) && Object.hasOwn(webhooks, 'include_envelope') && webhooks.include_envelope === true) {
+    delete webhooks.include_envelope;
+  }
+  return settings;
+}
+
 function validatePinnedAllocation(agents, allocation, expected, percentages) {
   assert.equal(agents.length, 2, 'Exactly two provider readbacks required');
   const results = allocation?.results;
@@ -294,6 +320,7 @@ function validatePinnedAllocation(agents, allocation, expected, percentages) {
     'Complete provider branch allocation required');
   const active = results.filter(branch => !branch.is_archived && branch.current_live_percentage > 0);
   assert.equal(active.length, percentages.filter(value => value > 0).length, 'Unexpected live branch allocation');
+  const isR35Production = expected.cohort === R35_PRODUCTION.cohort && percentages[0] === 0 && percentages[1] === 100;
   const bodies = [];
   const arms = agents.map((agent, index) => {
     const arm = expected.arms[index];
@@ -305,11 +332,13 @@ function validatePinnedAllocation(agents, allocation, expected, percentages) {
       && branch.current_live_percentage === percentages[index]),
       `${arm.name}: exact ${percentages.join('/')} live traffic required`);
     const body = comparisonBody(agent);
+    if (isR35Production) normalizeR35PromptDefaults(body);
     bodies.push(body);
     assert.equal(digest(body), expected.sharedHash, `${arm.name}: shared configuration digest mismatch`);
     assert.equal(digest(body.workflow), expected.workflowHash, `${arm.name}: workflow digest mismatch`);
     if (expected.protectedPlatformHash) {
-      assert.equal(digest(withoutNullLauncherStyles(agent.platform_settings)), expected.protectedPlatformHash,
+      const platform = withoutNullLauncherStyles(agent.platform_settings);
+      assert.equal(digest(isR35Production ? normalizeR35PlatformDefaults(platform) : platform), expected.protectedPlatformHash,
         `${arm.name}: protected platform digest mismatch`);
     }
     return { name: arm.name, branchId: agent.branch_id, versionId: agent.version_id,
@@ -317,8 +346,11 @@ function validatePinnedAllocation(agents, allocation, expected, percentages) {
   });
   assert.deepEqual(canonical(bodies[0]), canonical(bodies[1]), 'Normalized bodies must be directly identical');
   for (const key of ['platform_settings', 'phone_numbers', 'whatsapp_accounts', 'procedures']) {
-    const normalized = agents.map(agent => key === 'platform_settings'
-      ? comparisonPlatformSettings(agent[key] ?? null) : agent[key] ?? null);
+    const normalized = agents.map(agent => {
+      if (key !== 'platform_settings') return agent[key] ?? null;
+      const platform = comparisonPlatformSettings(agent[key] ?? null);
+      return isR35Production ? normalizeR35PlatformDefaults(platform) : platform;
+    });
     assert.equal(digest(normalized[0]), digest(normalized[1]), `${key}: protected arm mismatch`);
   }
   return { ok: true, readOnly: true, cohort: expected.cohort, startedAt: expected.startedAt,

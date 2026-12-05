@@ -4,6 +4,7 @@ import { logger } from "./logger";
 import { hasUnresolvedVoiceStart } from "./voiceTransportRecovery";
 import { getVoicePhoneAttemptIdentity } from "./voicePhoneIdentity";
 import { currentPhoneVoiceRow } from "./voicePhoneEpisode";
+import { isVoiceAutomatedCallCancelled } from "./voiceAutomatedCallCancellation";
 import { isOwnerCallBlackoutDate } from "./ownerContactCalendar";
 import {
   buildVoiceBotDateInTimeZone,
@@ -77,6 +78,7 @@ export function getVoiceOverdueFallbackPlan(
   rowNumber: number, values: unknown[], now: Date,
 ): VoiceOverdueFallbackPlan | undefined {
   values = currentPhoneVoiceRow(values);
+  if (isVoiceAutomatedCallCancelled(rowNumber, values)) return undefined;
   if (normalizeString(values[10]) || normalizeMarker(values[8]) !== "x") return undefined;
   if (getVoicePhoneAttemptIdentity(values).reviewReason) return undefined;
   const notes = normalizeString(values[41]);

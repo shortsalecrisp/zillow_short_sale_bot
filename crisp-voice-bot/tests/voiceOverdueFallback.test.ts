@@ -77,6 +77,23 @@ test("an unplaced automatic second attempt expires from the approved next slot, 
   assert.equal(p.deadline.toISOString(), "2026-10-14T19:45:00.000Z");
 });
 
+test("a cancelled voicemail retry cannot be revived by the overdue Mailshake fallback", async () => {
+  const { getVoiceOverdueFallbackPlan } = await import("../src/lib/voiceOverdueFallback");
+  const { formatVoiceAutomatedCallCancellation } = await import("../src/lib/voiceAutomatedCallCancellation");
+  const v = row(), late = new Date("2026-10-16T20:00:00Z");
+  v[32] = "2026-10-12T13:30:00Z";
+  v[33] = "voicemail_reached";
+  v[29] = v[30] = v[31] = "";
+  assert.equal(getVoiceOverdueFallbackPlan(6000, v, late)?.callAttemptNumber, 2);
+  v[41] = formatVoiceAutomatedCallCancellation({
+    rowNumber: 6000, phone: String(v[2]), approvedAt: "2026-10-13T12:00:00Z", reason: "Keep reviewed retry closed",
+  });
+  assert.equal(getVoiceOverdueFallbackPlan(6000, v, late), undefined);
+  assert.equal(getVoiceOverdueFallbackPlan(6001, v, late)?.callAttemptNumber, 2);
+  v[2] = "+12175550101";
+  assert.equal(getVoiceOverdueFallbackPlan(6000, v, late)?.callAttemptNumber, 2);
+});
+
 test("resolved failed starts do not freeze the original two-business-day deadline forever", async () => {
   const { getVoiceOverdueFallbackPlan } = await import("../src/lib/voiceOverdueFallback");
   const v = row(); v[31] = "2026-10-26T13:15:00Z";
