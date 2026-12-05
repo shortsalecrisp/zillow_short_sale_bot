@@ -19,7 +19,7 @@ import { buildVoicePerformanceLog } from "./elevenLabsPerformanceLog";
 import { isExplicitServiceRefusalText } from "./elevenLabsServiceRefusal";
 import { hasClearLiveTransferConsent, isMisfiredLiveTransferRequest } from "./elevenLabsTransferConsent";
 import { looksLikeCallEndingRequest, looksLikeDoNotCall } from "./elevenLabsDoNotCall";
-import { hasTerminalGoogleCallAssistUnavailable, hasTerminalMailboxDeliveryFailure, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isCompletedRecordedMailboxGreeting, isRecordingOrScreeningArtifact, isScreeningNameEcho } from "./elevenLabsRecordingState";
+import { hasReciprocalListingConversation, hasScreeningMailboxHandoff, hasTerminalCarrierUnavailable, hasTerminalGoogleCallAssistUnavailable, hasTerminalMailboxDeliveryFailure, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isCompletedRecordedMailboxGreeting, isRecordingOrScreeningArtifact, isScreeningNameEcho } from "./elevenLabsRecordingState";
 import { requestInfoEmailApproval } from "./requestInfoEmailApproval";
 import { postSheetUpdate, requestVoiceQueueRefill } from "./sheetUpdateClient";
 import { updateVoiceLeadRow } from "./updateVoiceLeadRow";
@@ -1598,6 +1598,10 @@ export function getAuthoritativeTerminalCallResult(
   if (hasTerminalMailboxDeliveryFailure(conversation.transcript ?? [])) {
     return callAttemptNumber > 1 ? "voicemail_reached_final_attempt" : "voicemail_reached";
   }
+  const transcript = conversation.transcript ?? [];
+  if (hasTerminalCarrierUnavailable(transcript)) {
+    return callAttemptNumber > 1 ? "no_response_second_attempt" : "no_answer_first_attempt";
+  }
   if (shouldTreatAsIdentityMismatchVoicemail(
     conversation,
     expected.firstName ?? "",
@@ -1605,6 +1609,14 @@ export function getAuthoritativeTerminalCallResult(
     expected.fullName ?? "",
     expected.email ?? "",
   )) return "identity_mismatch_voicemail";
+
+  if (hasScreeningMailboxHandoff(transcript) ||
+      (userMessages(conversation).some(isCompletedRecordedMailboxGreeting) && shouldTreatAsVoicemail(conversation)) ||
+      (shouldTreatAsRecordedScreenerTerminal(conversation) && getVoicemailDetectionMessage(conversation) &&
+        hasDeliveredVoicemailMessage(conversation))) {
+    return callAttemptNumber > 1 ? "voicemail_reached_final_attempt" :
+      hasDeliveredVoicemailMessage(conversation) ? "voicemail_left" : "voicemail_reached";
+  }
 
   if (hasTerminalVoicemailManagementMenu(conversation.transcript ?? [])) {
     // A voicemail-management phone tree can finish with a generic system
@@ -1654,10 +1666,15 @@ export function getAuthoritativeTerminalCallResult(
   if (hasCompletedGatekeeperMessage(conversation)) return "gatekeeper_admin_early_exit";
   if (shouldTreatAsGatekeeperAdminEarlyExit(conversation, expected.firstName) ||
     shouldTreatAsUnrelatedLiveBusiness(conversation, expected.firstName)) return "gatekeeper_admin_early_exit";
+  const contactResult = getVoiceContactRequestResult(conversation);
+  if (contactResult === "call_end_requested") return "call_end_requested";
   if (shouldTreatAsAgentUnavailable(conversation, expected.firstName)) {
-    return "agent_not_available";
+    if (!hasReciprocalListingConversation(transcript)) return "agent_not_available";
+    // The assistant offering to check Yoni's availability can trip the
+    // generic screening fallback even after a reciprocal listing exchange.
+    if (contactResult || hasClearLiveTransferConsent(transcript, "")) return undefined;
+    return "apparent_human_early_exit";
   }
-  if (getVoiceContactRequestResult(conversation) === "call_end_requested") return "call_end_requested";
   if (shouldTreatAsApparentHumanAfterAutomatedScreening(conversation, expected.firstName)) {
     return "apparent_human_early_exit";
   }
@@ -1959,6 +1976,11 @@ export function shouldTreatAsIdentityMismatchVoicemail(
   const namedGreeting = text.match(
     /\b(?:you(?:'ve| have) reached|this is|mailbox (?:for|belonging to)|voicemail (?:for|of))\s+([a-z][a-z'-]*)(?:\s+([a-z][a-z'-]*))?\b/,
   );
+  const recordedFullName = userMessages(conversation).filter(isCompletedRecordedMailboxGreeting)
+    .map(message => normalizeText(message).match(/\b(?:thank you|thanks) for calling ([a-z][a-z'-]+) ([a-z][a-z'-]+) (?:with|from|of)\b/))
+    .find(match => match !== null);
+  if (recordedFullName && expected && expectedLast && !mentionsExpectedTarget &&
+      !nameSoundsSimilar(recordedFullName[2], expectedLast)) return true;
   const namedOrganizationGreeting = /\b(?:you(?:'ve| have) reached|this is)\s+[a-z0-9 &'/-]{2,80}\b(?:enterprises?|realty|real estate|properties|brokerage|group|team|company|inc|llc|corp(?:oration)?)\b/.test(text) &&
     !/\bthis is [a-z][a-z'-]*\s+with\b/.test(text);
   const greetingLast = normalizeText(namedGreeting?.[2] ?? "").replace(/[^a-z0-9'-]/g, "");
@@ -2730,7 +2752,9 @@ async function processPostCallOutcomeForConversationUnlocked(
   const transferCompleted = hasSuccessfulTransfer(conversation);
   if (terminalCallResult && (terminalCallResult === "do_not_call" || !transferCompleted)) {
     if (conversation.status !== "done" && conversation.status !== "failed") return false;
-    const outcome = buildVoiceResponseStatus(terminalCallResult, undefined, metadata.assistantName);
+    const outcome = terminalCallResult === "apparent_human_early_exit" &&
+      !hasLiveHumanAfterAutomatedScreening(conversation) ? "Call ended without a follow-up request" :
+      buildVoiceResponseStatus(terminalCallResult, undefined, metadata.assistantName);
     const terminalUpdate = terminalCallResult === "call_end_requested"
       ? buildVoiceContactOutcomeUpdates(terminalCallResult, conversation)
       : {

@@ -22,6 +22,75 @@ process.env.ALERT_EMAIL_TO = "";
 
 const originalAdapter = axios.defaults.adapter;
 
+test("final screening, mailbox, carrier, and reciprocal conversation evidence controls outcome and metrics", async () => {
+  const { getAuthoritativeTerminalCallResult, getExplicitCallbackConsent, buildVoiceResponseStatus } =
+    await import("../src/lib/elevenLabsPostCall");
+  const { buildVoicePerformanceLog } = await import("../src/lib/elevenLabsPerformanceLog");
+  const user = (message: string) => ({ role: "user", message });
+  const agent = (message: string) => ({ role: "agent", message });
+  const screen = [
+    user("Hi. If you record your name and reason for calling, I'll see if this person is available."),
+    agent("Maya with Crisp Short Sales, about the short-sale listing."),
+    user("Thanks, Maya. Please stay on the line."),
+  ];
+  const delivered = {
+    role: "agent",
+    tool_results: [{ tool_name: "voicemail_detection", is_error: false, result: { voicemail_message: "Voicemail message" } }],
+  };
+  const cases = [
+    { attempt: 1, result: "voicemail_reached", bucket: "voicemail", transcript: [
+      ...screen, user('It said, "Please leave a text. You can leave a message after the tone."'),
+    ] },
+    { attempt: 2, result: "voicemail_reached_final_attempt", bucket: "voicemail", transcript: [
+      user("Hi. Thanks for your contact. Unfortunately, I'm not available at this moment, but if you leave a brief message, I will call you as soon as it's possible. Gracias."),
+    ] },
+    { attempt: 2, result: "voicemail_reached_final_attempt", bucket: "voicemail", transcript: [
+      user("Hello. Please state your name after the tone, and Google Voice will try to connect you."),
+      agent("Maya with Crisp Short Sales, about the short-sale listing."),
+      user("Hello. You've reached the office for Alex Sample. Please leave me your name, number, and message, and I will return your phone call as soon as I am able. You can also text this line."),
+    ] },
+    { attempt: 2, result: "identity_mismatch_voicemail", bucket: "voicemail", transcript: [
+      user("Thank you for calling Alec Placeholder with Example Realty. I can't make it to the phone right now, but if you leave me your name and number, I will return your phone call just as soon as I can."),
+    ] },
+    { attempt: 2, result: "voicemail_reached_final_attempt", bucket: "voicemail", transcript: [
+      user("Hey, this is Alex. Sorry I missed your call, but please leave me a message and I'll get back to you shortly. Thank you."),
+    ] },
+    { attempt: 1, result: "voicemail_left", bucket: "voicemail", transcript: [
+      ...screen, user("I'm sorry, this person is not available. If you would like to leave an additional message, please reply after the tone."),
+      delivered,
+    ] },
+    { attempt: 1, result: "agent_not_available", bucket: "recorded_screener", transcript: [
+      ...screen, user("I'm sorry, this person is not available. If you would like to leave an additional message, please reply after the tone."),
+    ] },
+    { attempt: 1, result: "no_answer_first_attempt", bucket: "ivr", transcript: [
+      agent("Sorry, could you ..."), user("440-555-0100 is not available."),
+    ] },
+    { attempt: 1, result: "apparent_human_early_exit", bucket: "apparent_human", transcript: [
+      user("Eight."), agent("Is 123 Main Street your listing?"), user("I-- yes."),
+      agent("Would help with lender paperwork or calls be useful for this listing?"), user("I might be a cash buyer."),
+      agent("Are you representing the seller for the house at 123 Main Street?"), user("Yeah."),
+      agent("Would help with lender paperwork or calls be useful for this listing?"), user("Now?"),
+      agent("Would you like me to check if he's available to speak with you?"),
+    ] },
+  ];
+  for (const { attempt, result, bucket, transcript } of cases) {
+    const conversation = { status: "done", transcript };
+    const classification = getAuthoritativeTerminalCallResult(conversation, attempt, {
+      firstName: "Alex", lastName: "Sample", fullName: "Alex Sample",
+    });
+    assert.equal(classification, result, transcript.map(turn => "message" in turn ? turn.message : "").join("\n"));
+    assert.equal(getExplicitCallbackConsent(conversation), undefined);
+    const metrics = JSON.parse(buildVoicePerformanceLog({
+      conversation, conversationId: "conv_synthetic", outcome: buildVoiceResponseStatus(result),
+      metadata: { rowNumber: 123, fullName: "Alex Sample", callAttemptNumber: attempt },
+      summary: "", transcript: "", terminalCallResult: classification,
+    }).split("\n").slice(1).join("\n"));
+    assert.equal(metrics.contactEvidence.reviewBucket, bucket);
+    assert.equal(metrics.flags.voicemailDetected, bucket === "voicemail");
+    assert.equal(metrics.handoffEvidence.clearLiveTransferConsent, false);
+  }
+});
+
 test("carrier and office mailboxes override generic disconnects, not a later live exchange", async () => {
   const api = await import("../src/lib/elevenLabsPostCall");
   const user = (message: string) => ({role:"user", message});

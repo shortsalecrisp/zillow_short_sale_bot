@@ -105,6 +105,40 @@ export function isCompletedRecordedMailboxGreeting(message: string): boolean {
     isCarrierMailboxInvitation(message) || isCompletedPersonalVoicemailGreeting(message);
 }
 
+export function hasTerminalCarrierUnavailable(transcript: readonly RecordingStateTranscriptItem[]): boolean {
+  const lastCallerTurn = transcript.filter(item => item.role === "user" && /\d|\p{L}/u.test(item.message ?? "")).at(-1);
+  return /^(?:telephone number[, ]+)?(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]?\d{3}[ .-]?\d{4} (?:is not available|(?:can't|cannot) take your call now)[.! ]*$/.test(normalizeText(lastCallerTurn?.message ?? ""));
+}
+
+export function hasScreeningMailboxHandoff(transcript: readonly RecordingStateTranscriptItem[]): boolean {
+  const caller = transcript.filter(item => item.role === "user" && /\p{L}/u.test(item.message ?? ""))
+    .map(item => normalizeText(item.message ?? ""));
+  return caller.length === 3 &&
+    /\bif you record your name and reason for calling,? i'll see if this person is available\b/.test(caller[0]) &&
+    /^(?:thanks|thank you),? maya[.! ]+please stay on the line[.! ]*$/.test(caller[1]) &&
+    /^it said[, ]+["“]?please leave a text[.! ]+you can leave a message after the tone[.! ]*["”]?[.! ]*$/.test(caller[2]);
+}
+
+export function hasReciprocalListingConversation(transcript: readonly RecordingStateTranscriptItem[]): boolean {
+  const answeredTopics = new Set<string>();
+  let topic: string | undefined;
+  for (const turn of transcript) {
+    const message = normalizeText(turn.message ?? "");
+    if (!/\p{L}/u.test(message)) continue;
+    if (turn.role === "assistant" || turn.role === "agent") {
+      topic = /\bis .{1,120} your listing\?$/.test(message) ? "listing" :
+        /\bare you representing the seller\b.*\?$/.test(message) ? "representation" :
+        /\bwould help with lender paperwork\b.*\?$/.test(message) ? "lender help" : undefined;
+    } else if (turn.role === "user") {
+      if (topic && /^(?:i\s*[-–—]+\s*)?(?:yes|yeah|yep|it is|that's mine|i am|no|nope)[.! ]*$/.test(message)) {
+        answeredTopics.add(topic);
+      }
+      topic = undefined;
+    }
+  }
+  return answeredTopics.size >= 2;
+}
+
 function isCarrierMailboxInvitation(message: string): boolean {
   const text = normalizeText(message);
   return /^please leave your message for (?:\+?[\d ()-]{7,}|[a-z][a-z' -]{1,60})[.! ]*$/.test(text) ||
@@ -128,10 +162,12 @@ export function isCompletedPersonalVoicemailGreeting(message: string): boolean {
     /\b(?:please (?:feel free to )?)?leave (?:me |us )?(?:a |your )?(?:(?:quick|brief|detailed) )?(?:message|voicemail|name|number)\b/.test(text) &&
     /\b(?:call (?:you )?back|give you a call back|return your call|get back to you)\b/.test(text) &&
     /\b(?:thank you|thanks|have a (?:good|great|nice) day|bye(?:-bye)?|goodbye)\b/.test(text);
-  const completedReturnGreeting = /^(?:(?:hi|hello)[.!?, ]+)?(?:thank you for calling|thanks for calling|you(?:'ve| have) reached)\b/.test(text) &&
-    /\bplease leave (?:me )?(?:your |a )?(?:detailed |brief )?(?:message|name|phone number|number)\b/.test(text) &&
-    /\b(?:i(?:'ll| will) (?:return your call|get back (?:to|with) you)|i(?:'m| am) sorry that i missed your call)\b/.test(text) &&
-    /\b(?:as soon as (?:possible|i(?:'m| am) able|i can)|have a (?:good|great|nice) day|thank you|thanks)[.! ]*$/.test(text);
+  const returnGreetingOpening = /^(?:(?:hi|hello|hey)[.!?, ]+)?(?:thank you for calling|thanks for calling|thanks for your contact|you(?:'ve| have) reached)\b/.test(text) ||
+    (/^(?:(?:hi|hello|hey)[.!?, ]+)?this is\b/.test(text) && /\bsorry i missed your call\b/.test(text));
+  const completedReturnGreeting = returnGreetingOpening &&
+    /\b(?:please|if you) leave (?:me )?(?:your |a )?(?:detailed |brief )?(?:message|name|phone number|number)\b/.test(text) &&
+    /\b(?:i(?:'ll| will) (?:return your (?:phone )?call|get back (?:to|with) you|call you)|i(?:'m| am) sorry that i missed your call)\b/.test(text) &&
+    /\b(?:as soon as (?:possible|it(?:'s| is) possible|i(?:'m| am) able|i can)|have a (?:good|great|nice) day|thank you|thanks)\b(?:[.! ]*(?:gracias|you can also text this line)[.! ]*)?$/.test(text.replace(/[.! ]+$/, ""));
   const awayFromPhoneGreeting = /\b(?:i(?:'m| am) away from my phone|i(?:'m| am) helping another client)\b/.test(text) &&
     /\bplease leave (?:me )?(?:your |a )?(?:message|name|phone number|number)\b/.test(text) &&
     /\bi(?:'ll| will) (?:get back to you|return your call|give you a call back|call you back)\b/.test(text);

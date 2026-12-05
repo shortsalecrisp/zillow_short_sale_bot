@@ -1,6 +1,6 @@
 import type { CallMetadata } from "../types";
 import { isOfficeCallRoutingGreeting, isOrganizationServiceGreeting, matchesReviewedFirstName } from "./elevenLabsContactIdentity";
-import { hasTerminalGoogleCallAssistUnavailable, hasTerminalMailboxDeliveryFailure, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedRecordedMailboxGreeting, isRepeatedPhoneMenuFragment, isScreeningNameEcho } from "./elevenLabsRecordingState";
+import { hasScreeningMailboxHandoff, hasTerminalCarrierUnavailable, hasTerminalGoogleCallAssistUnavailable, hasTerminalMailboxDeliveryFailure, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedRecordedMailboxGreeting, isRepeatedPhoneMenuFragment, isScreeningNameEcho } from "./elevenLabsRecordingState";
 import {
   hasCallbackOrLaterSignal,
   hasClearLiveTransferConsent,
@@ -170,7 +170,8 @@ function classifyContact(transcript: PerformanceTranscriptItem[], fullName: stri
   let lastAssistantMessage = "";
   let hasSpokenUserContent = false;
 
-  const terminalAutomation = hasTerminalVoicemailManagementMenu(transcript) || hasTerminalMailboxDeliveryFailure(transcript) ? "voicemail" :
+  const terminalAutomation = hasTerminalVoicemailManagementMenu(transcript) || hasTerminalMailboxDeliveryFailure(transcript) ||
+    hasScreeningMailboxHandoff(transcript) ? "voicemail" : hasTerminalCarrierUnavailable(transcript) ? "ivr" :
     hasTerminalGoogleCallAssistUnavailable(transcript) || isAutomatedMessageTakerConversation(transcript) ? "screening" : null;
   if (terminalAutomation) {
     transcript.forEach((item, index) => {
@@ -442,7 +443,8 @@ function getMessageTimeAtIndex(transcript: PerformanceTranscriptItem[], index: n
 export function buildVoicePerformanceLog(input: BuildVoicePerformanceLogInput): string {
   const transcript = input.conversation.transcript ?? [];
   const classifiedContact = classifyContact(transcript, input.metadata.fullName);
-  const terminalCategory = input.terminalCallResult?.startsWith("voicemail_") ? "voicemail" :
+  const terminalCategory = input.terminalCallResult?.startsWith("voicemail_") ||
+    input.terminalCallResult === "identity_mismatch_voicemail" ? "voicemail" :
     input.terminalCallResult === "gatekeeper_admin_early_exit" ? "human_gatekeeper" :
     input.terminalCallResult === "agent_not_available" ? classifiedContact.category === "ivr" ? "ivr" : "screening" : null;
   const contact = terminalCategory ? {
@@ -452,6 +454,8 @@ export function buildVoicePerformanceLog(input: BuildVoicePerformanceLogInput): 
     category: terminalCategory,
     gatekeeper: terminalCategory === "human_gatekeeper",
     humanIndexes: terminalCategory === "human_gatekeeper" ? classifiedContact.humanIndexes : new Set<number>(),
+    automation: terminalCategory === "human_gatekeeper" || classifiedContact.automation.includes(terminalCategory)
+      ? classifiedContact.automation : [...classifiedContact.automation, terminalCategory],
   } : classifiedContact;
   const humanTranscript = transcript.map((item, index) => item.role === "user" && !contact.humanIndexes.has(index)
     ? { ...item, message: undefined }
@@ -752,7 +756,7 @@ export function buildVoicePerformanceLog(input: BuildVoicePerformanceLogInput): 
       misfiredLiveTransferRequest,
       callbackOrLaterSignal,
       transferCompleted,
-      voicemailDetected: contact.automation.includes("voicemail"),
+      voicemailDetected: contact.category === "voicemail",
       noAnswer: combinedText.includes("no answer") || combinedText.includes("no response after second call"),
       notInterested: /not interested/i.test(input.outcome),
       notShortSale: /not a short sale/i.test(input.outcome),
