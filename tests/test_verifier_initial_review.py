@@ -3,7 +3,7 @@ import datetime as dt
 
 import pytest
 import verifier_closeout as gate
-from verifier_initial_review import apply
+from verifier_initial_review import apply, validate_high_row_admission
 from test_verifier_closeout import snapshot, initial
 
 
@@ -102,3 +102,60 @@ def test_existing_uncertain_attempt_is_never_reopened_by_review():
     item = next(row for row in result['execution_ledger']['items'] if row['row'] == 3)
     assert item['outcome'] == 'pending_request' and item['request_id'] == 'request'
     assert not result['complete']
+
+
+def high_row_case():
+    s, review = case()
+    row = s['tables']['Sheet1']['values'][2]
+    now = dt.datetime.fromisoformat('2026-12-07T14:00:00+00:00')
+    review.update(row=9522, observed_at=now.isoformat())
+    review['contact']['line_type'] = 'direct_mobile'
+    return row, review, now
+
+
+def test_high_row_allows_real_current_immutable_row_only_during_local_hours():
+    row, review, now = high_row_case()
+    validate_high_row_admission(review, row, 9522, row[27], row[27], now)
+    review['observed_at'] = (now - dt.timedelta(minutes=1)).isoformat()
+    with pytest.raises(ValueError, match='recipient_outside_local_hours'):
+        validate_high_row_admission(review, row, 9522, row[27], row[27], now - dt.timedelta(minutes=1))
+
+
+def test_high_row_keeps_existing_exact_address_and_direct_phone_fallback():
+    from scripts.free_short_sale_source_pilot import stable_synthetic_zpid
+    row, review, now = high_row_case()
+    row[27] = review['stable_id'] = stable_synthetic_zpid('', '', row[4], row[5], row[6])
+    row[3] = review['contact']['email'] = ''
+    review['contact'].update(line_type='unknown', direct_professional=True, mobile_research_exhausted=True)
+    validate_high_row_admission(review, row, 9522, row[27], row[27], now)
+    review['contact']['direct_professional'] = False
+    with pytest.raises(ValueError, match='high_row_direct_phone_proof_required'):
+        validate_high_row_admission(review, row, 9522, row[27], row[27], now)
+
+
+def test_missing_email_stays_contact_open_without_blocking_sms_initial_review():
+    s, review = case()
+    s['tables']['Sheet1']['values'][2][3] = review['contact']['email'] = ''
+    item = next(row for row in gate.evaluate(apply(s, {'3': review}))['ledger'] if row['row'] == 3)
+    assert item['initial_review_complete']
+    assert 'missing_or_invalid_email' in item['contact_issues']
+
+
+@pytest.mark.parametrize('fault', ['formula', 'artifact', 'stop', 'stale', 'unproved_line', 'mismatched_receipt'])
+def test_high_row_admission_refuses_unproven_or_already_handled_rows(fault):
+    row, review, now = high_row_case()
+    stored_identity = row[27]
+    if fault == 'formula':
+        stored_identity = '=NOW()'
+    elif fault == 'artifact':
+        row[4] = ''
+    elif fault == 'stop':
+        row[9] = 'Stop'
+    elif fault == 'stale':
+        review['observed_at'] = (now - dt.timedelta(minutes=16)).isoformat()
+    elif fault == 'unproved_line':
+        del review['contact']['line_type']
+    elif fault == 'mismatched_receipt':
+        review['row'] = 9523
+    with pytest.raises(ValueError):
+        validate_high_row_admission(review, row, 9522, row[27], stored_identity, now)

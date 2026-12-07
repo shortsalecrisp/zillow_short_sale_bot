@@ -48,6 +48,23 @@ def test_guard_rejection_stays_failed_without_automatic_retry(monkeypatch):
     assert queue.rows[2][4] == 'failed'
 
 
+def test_high_row_worker_holds_the_same_intent_when_the_outbox_already_has_it(monkeypatch):
+    module, _, sender = _import_webhook_server(monkeypatch, sender_result=FakeSendResult())
+    queue = module._get_initial_sms_queue_ws()
+    rec = item(module, queue)
+    rec['payload_json'] = json.dumps({'row': 9522, 'initial_review': {'schema': 'initial-review-v1'}})
+    def reconcile(_, *, queue_request_id):
+        assert queue_request_id == 'intent-test'
+        return {'status': 'reconcile_only', 'request_id': 'existing-outbox-proof'}
+    monkeypatch.setattr(module, '_send_initial_sms_from_payload', reconcile)
+    module._process_initial_sms_queue_item(queue, rec)
+    assert queue.rows[2][0] == 'intent-test'
+    assert queue.rows[2][4] == 'uncertain'
+    assert json.loads(queue.rows[2][7])['request_id'] == 'existing-outbox-proof'
+    assert module._claim_next_initial_sms_queue_item(queue) is None
+    assert not sender.calls
+
+
 def _quota_error():
     exc = RuntimeError("Google Sheets read quota exhausted")
     exc.response = SimpleNamespace(status_code=429)

@@ -58,6 +58,13 @@ def contact_issues(row):
     return issues
 
 
+def initial_contact_ready(issues):
+    # The first text uses the verified phone. Email research still owns AQ.
+    return not set(issues).intersection({
+        'identity_or_address_review', 'missing_or_invalid_phone', 'phone_attribution_review',
+    })
+
+
 def table(snapshot, name):
     t = snapshot['tables'][name]
     if (t['start_row'] != 1 or t['end_row'] != t['grid_rows']
@@ -292,7 +299,7 @@ def evaluate(snapshot, now=None, carried_rows=()):
                        'requests': [{'request_id': r.get('request_id'), 'status': r.get('status')}
                                     for r in all_attempts + queue_attempts], 'next_action': action,
                        'recipient_window': recipient_window(row, number, snapshot, now),
-                       'initial_review_complete': bool(reviewed) and not issues,
+                       'initial_review_complete': bool(reviewed) and initial_contact_ready(issues),
                        'send_authorized': False})
     ledger.sort(key=lambda r: (r.get('priority', 0), r['row']))
     return {'version': VERSION, 'observed_at': snapshot['observed_at'],
