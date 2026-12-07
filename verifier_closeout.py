@@ -20,8 +20,9 @@ from verifier_cohort_audit import evaluate, execution_closeout, digits, ACTIVE
 TAB = 'Verifier Closeout Proof'
 HEADERS = ['run_id', 'automation_id', 'phase', 'observed_at', 'sha256',
            'chunk_index', 'chunk_count', 'artifact_gzip_base64']
-AUTOMATIONS = {'lead-verifier-8-am', 'lead-verifier-11-am', 'lead-verifier-2-pm',
-               'lead-verifier-5-pm', 'lead-verifier-8-pm'}
+SLOTS = {'lead-verifier-8-am':8, 'lead-verifier-11-am':11, 'lead-verifier-2-pm':14,
+         'lead-verifier-5-pm':17, 'lead-verifier-8-pm':20}
+AUTOMATIONS = set(SLOTS)
 LOCK = threading.RLock()
 VERSION = 'native_verifier_closeout_v1'
 RECOVERED_WORKBOOK = '1rbffUky_CpaC0O9HxtChBlIet4BYB1Tu1ul1j8R_pSE'
@@ -101,7 +102,7 @@ def frozen_owner(live, old, full_rows=None):
     return n
 
 
-def capture(token, sid, frozen=(), carried_rows=()):
+def capture(token, sid, frozen=(), carried_rows=(), continuation_rows=()):
     meta = native_get(token, f'{sid}?fields=sheets.properties')
     sizes = {s['properties']['title']: s['properties']['gridProperties']['rowCount'] for s in meta['sheets']}
     main = grid_read(token, sid, 'Sheet1', sizes['Sheet1'], 'G')
@@ -111,6 +112,15 @@ def capture(token, sid, frozen=(), carried_rows=()):
         if n not in meaningful_rows:
             raise ValueError('carried_identity_requires_reresolution:' + str(n))
         selected.add(n)
+    continuation_matches, continuation_holds = [], []
+    for old in continuation_rows:
+        try:
+            n = frozen_owner(meaningful_rows, old)
+        except ValueError:
+            continuation_holds.append(old)
+        else:
+            selected.add(n)
+            continuation_matches.append((old, n))
     resolved = []
     for old in frozen:
         n = frozen_owner(meaningful_rows, old)
@@ -203,12 +213,18 @@ def capture(token, sid, frozen=(), carried_rows=()):
     selected = sorted(set(selected) | carried)
     for old in frozen:
         frozen_owner(meaningful_rows, old, main)
+    for old, number in continuation_matches:
+        if not old.get('stable_id') or str(main[number-1][27] or '') != str(old['stable_id']):
+            continuation_holds.append(old)
+    continuation_held_rows = {old['row'] for old in continuation_holds}
     # Seal against a lead arriving or changing while the capture was in progress.
     final_ids = grid_read(token, sid, 'Sheet1', sizes['Sheet1'], 'G')
     if main[0][:7] != final_ids[0][:7] or any(main[n][:7] != final_ids[n][:7] for n in range(1, len(main))):
         raise ValueError('identities_changed_retry_final_capture')
     snapshot = {'observed_at': dt.datetime.now(dt.timezone.utc).isoformat(),
-                'capture_mode': 'cohort_sparse_v1', 'carried_rows': sorted(carried | set(carried_rows)),
+                'capture_mode': 'cohort_sparse_v1', 'carried_rows': sorted(carried | set(carried_rows) |
+                    {n for old, n in continuation_matches if old['row'] not in continuation_held_rows}),
+                'continuation_holds': continuation_holds,
                 'historical_open_initials': historical, 'tables': {}}
     for tab, values in [('Sheet1', main), ('sms_pending_sends', outbox), ('Initial SMS Queue', queue)]:
         snapshot['tables'][tab] = dict(start_row=1, end_row=sizes[tab], grid_rows=sizes[tab], truncated=False, values=values)
@@ -273,6 +289,72 @@ def journal_write(token, sid, run_id, automation, phase, artifact):
     return digest
 
 
+def earlier_slot_receipts(token, sid, now, exclude_run):
+    """Inspect the preceding named windows without replaying a capture or send."""
+    local = now.astimezone(ZoneInfo('America/New_York'))
+    expected = sorted((local.replace(hour=hour, minute=0, second=0, microsecond=0) - dt.timedelta(days=days), name)
+                      for days in (0, 1) for name, hour in SLOTS.items())
+    minute = dt.timedelta(minutes=5)
+    hour = dt.timedelta(hours=1)
+    previous = [(start, name) for start, name in expected if start + hour <= local][-2:]
+    rows = batch_read(token, sid, [f"'{TAB}'!A:D"])[0]
+    receipts = []
+    for slot, automation in reversed(previous):
+        candidates = []
+        for run, name, phase, observed, *_ in (r for r in rows[1:] if len(r) >= 4):
+            if run == exclude_run or name != automation or phase != 'initial':
+                continue
+            at = dt.datetime.fromisoformat(observed)
+            if slot - minute <= at < slot + hour:
+                candidates.append((at, run))
+        for _, run in sorted(set(candidates), reverse=True):
+            initial = journal_read(token, sid, run, 'initial')
+            if initial and initial.get('run_kind') == 'organic_scheduled':
+                final = journal_read(token, sid, run, 'terminal')
+                receipts.append((initial, final))
+                break
+        else:
+            receipts.append((None, None))
+    return receipts
+
+
+def continuation_for(receipts):
+    incomplete = []
+    for initial, final in receipts:
+        if not initial or (final and final['complete']):
+            break
+        incomplete.append(initial['run_receipt_id'])
+    for initial, final in receipts:
+        if not initial:
+            continue
+        if final and final['complete']:
+            break
+        snapshot = final or initial
+        contact_open = (snapshot['audit'].get('execution_closeout', {}).get('contact_open_rows')
+                        if final else None)
+        open_rows = set(contact_open if contact_open is not None else snapshot['audit']['contact_review_rows'])
+        open_rows.update(snapshot['audit']['sms_review_rows'])
+        live = meaningful(snapshot['snapshot']['tables']['Sheet1']['values'])
+        carrying = list(snapshot.get('continuation', {}).get('unresolved', []))
+        seen = {tuple(item['identity']) for item in carrying}
+        for item in snapshot['audit']['ledger']:
+            row = item['row']
+            if row not in open_rows or row not in live:
+                continue
+            key = identity(live[row])
+            if key in seen:
+                continue
+            seen.add(key)
+            carrying.append({'row': row, 'identity': list(key), 'stable_id': item.get('stable_id'),
+                'request_ids': sorted({r['request_id'] for r in item.get('requests', []) if r.get('request_id')}),
+                'from_run_id': item.get('from_run_id') or initial['run_receipt_id']})
+        root = initial.get('continuation', {}).get('root_run_id') or initial['run_receipt_id']
+        return {'from_run_id': initial['run_receipt_id'], 'root_run_id': root,
+                'incomplete_slot_ids': incomplete, 'needs_owner_review': len(incomplete) >= 2,
+                'rows': carrying}
+    return {'incomplete_slot_ids': incomplete, 'needs_owner_review': False, 'rows': []}
+
+
 def terminal(initial, snapshot, resolutions=None, initial_reviews=None):
     """The server derives every outcome from fresh evidence, never caller green flags."""
     if initial_reviews is not None:
@@ -323,12 +405,19 @@ def terminal(initial, snapshot, resolutions=None, initial_reviews=None):
         items.append(item)
     execution = {'observed_at': snapshot['observed_at'], 'items': items}
     closed = execution_closeout(audit, execution, first)
+    continuation = initial.get('continuation')
+    if continuation and 'continuation_holds' in snapshot:
+        continuation = {**continuation, 'unresolved': snapshot['continuation_holds']}
+    if continuation and continuation.get('unresolved'):
+        closed['complete'] = False
+        closed['errors'].append({'row': None, 'error': 'prior_slot_identity_needs_exact_reconciliation'})
     audit['execution_closeout'] = closed
     return {'contract': VERSION, 'observed_at': snapshot['observed_at'], 'audit': audit,
             'execution_ledger': execution, 'late_rows': additions,
             'corrected_phone_episodes': phone_changes,
             'historical_open_initials': snapshot.get('historical_open_initials', []),
             'complete': closed['complete'], 'sms_open_rows': audit['sms_review_rows'],
+            **({'continuation': continuation} if continuation else {}),
             'terminal_gate_executed': True, 'outreach_calls': 0}
 
 
@@ -338,13 +427,17 @@ def handle(token, sid, payload):
         raise ValueError('invalid_closeout_run_identity')
     if action == 'begin' and payload.get('run_kind', 'organic_scheduled') == 'organic_scheduled':
         local = dt.datetime.now(ZoneInfo('America/New_York'))
-        hour = {'lead-verifier-8-am':8, 'lead-verifier-11-am':11, 'lead-verifier-2-pm':14,
-                'lead-verifier-5-pm':17, 'lead-verifier-8-pm':20}[automation]
+        hour = SLOTS[automation]
         slot = local.replace(hour=hour, minute=0, second=0, microsecond=0)
         if not slot-dt.timedelta(minutes=5) <= local < slot+dt.timedelta(hours=1):
             raise ValueError('outside_named_verifier_slot')
     with LOCK:
-        sheets.ensure_headers_tab(token, sid, TAB, HEADERS, hidden=True)
+        if action == 'continuation_status':
+            data = continuation_for(earlier_slot_receipts(token, sid, dt.datetime.now(dt.timezone.utc), run_id))
+            return {'ok': True, 'continuation': {k: v for k, v in data.items() if k != 'rows'},
+                    'carried_count': len(data['rows']), 'writes': 0, 'sends': 0}
+        if action != 'status':
+            sheets.ensure_headers_tab(token, sid, TAB, HEADERS, hidden=True)
         initial = journal_read(token, sid, run_id, 'initial')
         if initial and initial['automation_id'] != automation:
             raise ValueError('closeout_run_automation_mismatch')
@@ -353,7 +446,10 @@ def handle(token, sid, payload):
                 raise ValueError('invalid_run_kind')
             if initial:
                 return {'ok': True, 'duplicate': True, 'initial': initial}
-            snap, _ = capture(token, sid, carried_rows=payload.get('carried_rows', []))
+            continuation = continuation_for(earlier_slot_receipts(token, sid, dt.datetime.now(dt.timezone.utc), run_id)) \
+                if payload.get('run_kind', 'organic_scheduled') == 'organic_scheduled' else {'rows': []}
+            snap, _ = capture(token, sid, carried_rows=payload.get('carried_rows', []),
+                              continuation_rows=continuation['rows'])
             audit = evaluate(snap, carried_rows=snap.get('carried_rows', []))
             live = meaningful(snap['tables']['Sheet1']['values'])
             initial = {'observed_at': snap['observed_at'], 'automation_id': automation,
@@ -362,6 +458,8 @@ def handle(token, sid, payload):
                        'snapshot': snap,
                        'frozen': [{'row': r['row'], 'stable_id':r['stable_id'],
                                    'identity': list(identity(live[r['row']]))} for r in audit['ledger']]}
+            if continuation.get('from_run_id'):
+                initial['continuation'] = {**continuation, 'unresolved': snap['continuation_holds']}
             journal_write(token, sid, run_id, automation, 'initial', initial)
             return {'ok': True, 'initial': initial}
         if action not in {'final', 'status'}:
@@ -373,7 +471,8 @@ def handle(token, sid, payload):
         age = (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(initial['observed_at'])).total_seconds()
         if not 0 <= age <= 5400:
             raise ValueError('initial_run_capture_stale')
-        snap, _ = capture(token, sid, initial['frozen'])
+        snap, _ = capture(token, sid, initial['frozen'],
+                          continuation_rows=initial.get('continuation', {}).get('rows', []))
         result = terminal(initial, snap, payload.get('contact_resolutions'), payload.get('initial_reviews'))
         if payload.get('initial_reviews') is not None:
             from verifier_initial_review import apply

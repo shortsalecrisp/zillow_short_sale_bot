@@ -109,10 +109,6 @@ LEADS_SHEET_TAB = os.getenv("GSHEET_TAB", "Sheet1")
 INITIAL_SMS_LEGACY_ARTIFACT_ROW_FLOOR = int(
     os.getenv("INITIAL_SMS_LEGACY_ARTIFACT_ROW_FLOOR", "9000")
 )
-INITIAL_SMS_ALLOW_LEGACY_ARTIFACT_ROWS = (
-    os.getenv("INITIAL_SMS_ALLOW_LEGACY_ARTIFACT_ROWS", "").strip().lower()
-    in {"1", "true", "yes"}
-)
 SMS_CHATBOT_ALLOWED_TOKEN = (
     os.getenv("SMS_CHATBOT_ALLOWED_TOKEN")
     or os.getenv("GOOGLE_APPS_SCRIPT_TOKEN")
@@ -3914,7 +3910,10 @@ def _process_initial_sms_queue_item(ws, item: Dict[str, Any]) -> None:
         return
     payload.setdefault("mark_codex_verified", True)
     try:
-        result = _send_initial_sms_from_payload(payload)
+        if payload.get("initial_review"):
+            result = _send_initial_sms_from_payload(payload, queue_request_id=request_id)
+        else:
+            result = _send_initial_sms_from_payload(payload)
     except HTTPException as exc:
         detail = exc.detail
         error = detail if isinstance(detail, str) else json.dumps(detail, separators=(",", ":"), ensure_ascii=False)
@@ -3934,7 +3933,11 @@ def _process_initial_sms_queue_item(ws, item: Dict[str, Any]) -> None:
         logger.exception("initial-sms-queue: failed request_id=%s", request_id)
         _complete_initial_sms_queue_item(ws, item, status="failed", error=str(exc))
         return
-    _complete_initial_sms_queue_item(ws, item, status="completed", result=result)
+    if result.get("status") == "reconcile_only":
+        _complete_initial_sms_queue_item(ws, item, status="uncertain", result=result,
+                                        error="existing_outbox_request_requires_reconciliation")
+    else:
+        _complete_initial_sms_queue_item(ws, item, status="completed", result=result)
 
 
 def _process_initial_sms_queue(*, max_items: int = 20, ignore_initial_hours: bool = False) -> int:
@@ -4384,19 +4387,69 @@ def _active_crisp_file_lookup_for_row_obj(row_obj: Dict[str, str]) -> Dict[str, 
     return _active_crisp_file_lookup(row)
 
 
-def _send_initial_sms_from_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
+def _high_row_initial_admission(payload, row_idx, ws, row):
+    from verifier_initial_review import validate_high_row_admission
+    from verifier_closeout import FROZEN_WORKBOOK
+    if GSHEET_ID != FROZEN_WORKBOOK or ws.title != "Sheet1":
+        raise HTTPException(status_code=409, detail="row_in_legacy_artifact_block")
+    if any(payload.get(key) for key in ("force", "force_resend", "allow_prior_contact_resend", "allow_legacy_artifact_row")):
+        raise HTTPException(status_code=409, detail="high_row_override_forbidden")
+    stable = str(payload.get("stable_id") or "").strip()
+    if not stable or not payload.get("initial_review"):
+        raise HTTPException(status_code=409, detail="row_in_legacy_artifact_block")
+    cell = _initial_sms_preflight_read("high_row_stable_identity",
+        lambda: _retry_gspread_call("read immutable listing identity",
+            lambda: ws.acell(f"AB{row_idx}", value_render_option="FORMULA").value))
+    try:
+        validate_high_row_admission(payload.get("initial_review"), row, row_idx, stable, str(cell or ""),
+            datetime.now(timezone.utc))
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if _format_initial_message(payload, row) != _format_initial_message({}, row):
+        raise HTTPException(status_code=409, detail="high_row_standard_initial_required")
+
+
+def _high_row_existing_request(row_idx, stable, phone, queue_request_id):
+    from verifier_cohort_audit import digits
+    target = digits(phone)
+    pending = _initial_sms_preflight_read("high_row_outbox",
+        lambda: _load_pending_queue_records(PENDING_QUEUE_WS))
+    for entry in pending:
+        message_id = str(entry.get("message_id") or "")
+        if digits(entry.get("phone")) == target or (
+            re.fullmatch(rf"(?:scheduler-|render-)?initial-{row_idx}-.+", message_id)
+            and str(entry.get("crm_row")) == str(row_idx)
+        ):
+            return str(entry.get("request_id") or "outbox_identity_unresolved")
+    queue = _initial_sms_preflight_read("high_row_initial_queue", lambda: _load_initial_sms_queue_records(
+        gclient.open_by_key(GSHEET_ID).worksheet(INITIAL_SMS_QUEUE_TAB)))
+    for entry in queue:
+        if str(entry.get("request_id")) == queue_request_id:
+            continue  # The normal worker may reconcile its own durable intent.
+        try:
+            saved = json.loads(entry.get("payload_json") or "{}")
+        except (TypeError, ValueError):
+            return "invalid_existing_queue_evidence"
+        if not isinstance(saved, dict):
+            return "invalid_existing_queue_evidence"
+        if (digits(saved.get("phone")) == target or str(saved.get("stable_id")) == stable
+                or str(saved.get("row")) == str(row_idx)):
+            if (entry.get("status") == "failed" and (entry.get("result_json") or "{}") == "{}"
+                    and entry.get("error") in {"row_stable_id_mismatch", "row_in_legacy_artifact_block"}):
+                continue  # A documented pre-enqueue rejection has no handset attempt to replace.
+            return str(entry.get("request_id") or "queue_identity_unresolved")
+    return None
+
+
+def _send_initial_sms_from_payload(payload: Dict[str, Any], *, queue_request_id=None) -> Dict[str, Any]:
     try:
         row_idx = int(payload.get("row"))
     except (TypeError, ValueError):
         raise HTTPException(status_code=400, detail="invalid_row")
     if row_idx < 2:
         raise HTTPException(status_code=400, detail="invalid_row")
-    if (
-        INITIAL_SMS_LEGACY_ARTIFACT_ROW_FLOOR > 0
-        and row_idx >= INITIAL_SMS_LEGACY_ARTIFACT_ROW_FLOOR
-        and not INITIAL_SMS_ALLOW_LEGACY_ARTIFACT_ROWS
-        and not payload.get("allow_legacy_artifact_row")
-    ):
+    high_row = row_idx >= (INITIAL_SMS_LEGACY_ARTIFACT_ROW_FLOOR or 9000)
+    if high_row and not payload.get("initial_review"):
         raise HTTPException(status_code=409, detail="row_in_legacy_artifact_block")
 
     phone = fmt_phone(str(payload.get("phone") or ""))
@@ -4423,10 +4476,17 @@ def _send_initial_sms_from_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         raise HTTPException(status_code=409, detail="row_phone_mismatch")
     if payload.get("stable_id") and str(payload["stable_id"]) != _row_value(row, 27):
         raise HTTPException(status_code=409, detail="row_stable_id_mismatch")
+    if high_row:
+        _high_row_initial_admission(payload, row_idx, ws, row)
+        existing_request = _high_row_existing_request(row_idx, str(payload["stable_id"]), digits, queue_request_id)
+        if existing_request:
+            return {"status": "reconcile_only", "row": row_idx, "request_id": existing_request}
     if _row_value(row, 42).lower() == "x" and initial_marked and initial_ts and not force_resend:
         return {"status": "already_verified", "row": row_idx}
 
     active_file = _active_crisp_file_lookup(row)
+    if high_row and not active_file.get("configured"):
+        raise HTTPException(status_code=503, detail="active_file_lookup_unavailable")
     if active_file.get("unavailable"):
         raise HTTPException(status_code=503, detail="active_file_lookup_unavailable")
     if active_file.get("owner_exception_id"):
@@ -4455,6 +4515,8 @@ def _send_initial_sms_from_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         }
 
     duplicate = _find_duplicate_phone_row(ws, phone_digits=digits, row_idx=row_idx)
+    if high_row and duplicate:
+        raise HTTPException(status_code=409, detail="high_row_duplicate_phone_review")
     if duplicate and not (force_resend and allow_prior_contact_resend):
         deleted_at = _delete_initial_sms_duplicate_row(
             ws,
@@ -4486,7 +4548,7 @@ def _send_initial_sms_from_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
             duplicate["row"],
         )
 
-    deleted_later_suppression_rows = _delete_later_duplicate_phone_suppression_rows(
+    deleted_later_suppression_rows = [] if high_row else _delete_later_duplicate_phone_suppression_rows(
         ws,
         phone_digits=digits,
         row_idx=row_idx,
@@ -4505,6 +4567,11 @@ def _send_initial_sms_from_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         or _row_value(row, 27)
         or ""
     ).strip()
+    if high_row:
+        from zoneinfo import ZoneInfo
+        zone = ZoneInfo(payload["initial_review"]["timezone"]["time_zone"])
+        if not 8 <= datetime.now(zone).hour < 20:
+            raise HTTPException(status_code=409, detail="recipient_outside_local_hours")
 
     queued = _enqueue_initial_sms_via_tasker_outbox(
         row_idx=row_idx,
@@ -9925,6 +9992,16 @@ async def internal_send_initial_sms(request: Request):
                                  (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat())
             logger.warning('INITIAL_SMS_DURABLE_RETRY request_id=%s row=%s', intent, payload['row'])
         raise
+
+
+@app.get("/internal/initial-sms-admission")
+async def internal_initial_sms_admission_policy(request: Request):
+    """Read-only release evidence for the guarded high-row path."""
+    _auth_internal_request(request)
+    return {"ok": True, "service_revision": SERVICE_REVISION,
+            "floor": INITIAL_SMS_LEGACY_ARTIFACT_ROW_FLOOR or 9000,
+            "proof": "initial-review-v1", "same_intent_only": True,
+            "recipient_local_hours": "08:00-20:00", "writes": 0, "sends": 0}
 
 
 @app.post("/internal/process-initial-sms-queue")

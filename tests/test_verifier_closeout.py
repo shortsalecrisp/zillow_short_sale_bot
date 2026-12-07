@@ -192,3 +192,33 @@ def test_phone_correction_needs_same_listing_identity_and_own_sent_receipt():
     s['tables']['Sheet1']['values'][1][27] = 'other-listing'
     with pytest.raises(ValueError,match='corrected_phone_listing_identity_mismatch'):
         gate.terminal(first,s)
+
+
+def test_continuation_keeps_late_identity_and_original_request_in_next_slot():
+    start = initial(snapshot())
+    later = snapshot(late=True)
+    outbox = later['tables']['sms_pending_sends']
+    outbox['values'].append(['uncertain', 'same-request', 'initial-3-abcdef', '7815615169', 'text', '', 3])
+    outbox['end_row'] = outbox['grid_rows'] = len(outbox['values'])
+    final = gate.terminal(start, later)
+    final['snapshot'] = later
+    start['run_receipt_id'] = 'current-run'
+    start['continuation'] = {'root_run_id': 'original-run'}
+    resumed = gate.continuation_for([(start, final), ({'run_receipt_id': 'older-slot'}, None)])
+    assert resumed['needs_owner_review'] is True
+    assert resumed['incomplete_slot_ids'] == ['current-run', 'older-slot']
+    assert resumed['root_run_id'] == 'original-run'
+    assert resumed['rows'][0]['row'] == 3
+    assert resumed['rows'][0]['request_ids'] == ['same-request']
+    assert gate.continuation_for([(start, {'complete': True})])['rows'] == []
+
+
+def test_unresolved_prior_identity_remains_open_even_if_current_rows_are_done():
+    s = snapshot()
+    start = initial(s)
+    start['continuation'] = {'unresolved': [{'row': 123, 'identity': ['example']}]}
+    final = gate.terminal(start, s)
+    assert not final['complete']
+    assert final['outreach_calls'] == 0
+    s['continuation_holds'] = []
+    assert gate.terminal(start, s)['complete']

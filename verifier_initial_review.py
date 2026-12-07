@@ -64,3 +64,46 @@ def apply(snapshot, reviews):
             'phone': review['phone'], 'time_zone': review['timezone']['time_zone'],
             'source_url': review['timezone']['source_url']}
     return result
+
+
+def validate_high_row_admission(review, row, number, stable_id, stored_identity, now):
+    """Only a real, freshly verified row may pass the legacy artifact floor."""
+    from verifier_cohort_audit import STATE_ZONES, contact_issues, initial_contact_ready
+    cells = [str(value or '').strip() for value in row]
+    cells += [''] * max(0, 43-len(cells))
+    canonical_id = re.fullmatch(r'\d{5,20}', stable_id)
+    if stable_id.startswith('free-'):
+        from scripts.free_short_sale_source_pilot import canonical_listing_address_key, stable_synthetic_zpid
+        if canonical_listing_address_key(cells[4], cells[6]):
+            canonical_id = stable_id == stable_synthetic_zpid('', '', cells[4], cells[5], cells[6])
+    if (not stable_id or stable_id != cells[27] or stored_identity != stable_id
+            or not canonical_id
+            or not all(re.search(r'[A-Za-z]', cells[i]) for i in (0, 1, 4, 5))
+            or not re.fullmatch(r'[A-Z]{2}', cells[6])
+            or not initial_contact_ready(contact_issues(cells))):
+        raise ValueError('row_in_legacy_artifact_block')
+    if (cells[7].casefold() == 'x' or cells[22] or cells[9]
+            or cells[10].upper() in {'G', 'O', 'R', 'S', 'Y'}
+            or any(cells[index].lower() in {'true', 'x', 'yes'} for index in (16, 19))
+            or cells[13].lower() in {'handoff', 'done', 'do_not_contact', 'opt_out'}
+            or cells[15].lower() in {'closed_no_interest', 'opt_out', 'do_not_contact'}
+            or stable_id == '338004481'):
+        raise ValueError('high_row_existing_contact_or_suppression')
+    if not review:
+        raise ValueError('row_in_legacy_artifact_block')
+    validate(review, cells, number, now.isoformat())
+    phone_quality = cells[24].lower()
+    contact = review['contact']
+    direct_unknown = (contact.get('line_type') == 'unknown'
+                      and contact.get('direct_professional') is True
+                      and contact.get('mobile_research_exhausted') is True)
+    if (re.search(r'office|brokerage_phone|conflict|unsafe|main_line', phone_quality)
+            or contact.get('line_type') in {'landline', 'office', 'shared', 'not_textable'}
+            or (phone_quality != 'verified_direct_mobile' and contact.get('line_type') != 'direct_mobile'
+                and not direct_unknown)):
+        raise ValueError('high_row_direct_phone_proof_required')
+    zone = review['timezone']['time_zone']
+    if cells[6] in STATE_ZONES and STATE_ZONES[cells[6]] != zone:
+        raise ValueError('high_row_recipient_timezone_conflict')
+    if not 8 <= now.astimezone(ZoneInfo(zone)).hour < 20:
+        raise ValueError('recipient_outside_local_hours')

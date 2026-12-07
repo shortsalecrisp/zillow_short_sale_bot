@@ -32,6 +32,9 @@ def main():
         payload = dict(action='begin', automation_id=args.automation, run_receipt_id=run_id,
                        carried_rows=args.carried_row,
                        run_kind='manual_verification' if args.manual_verification else 'organic_scheduled')
+        if not state_file.exists():
+            with state_file.open('x') as output:
+                json.dump({k: payload[k] for k in ('automation_id', 'run_receipt_id', 'run_kind')}, output)
     else:
         payload = json.loads(state_file.read_text())
         if payload['automation_id'] != args.automation:
@@ -52,24 +55,31 @@ def main():
             break
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode()[:4000]
-            retry = exc.code == 503 or (exc.code == 409 and 'identities_changed_retry_final_capture' in detail)
+            retry = exc.code in (502, 503, 504) or (exc.code == 409 and 'identities_changed_retry_final_capture' in detail)
             if retry and attempt < 2:
                 print(json.dumps({'ok': False, 'status': exc.code, 'retrying_same_read_only_phase': args.phase}), flush=True)
-                time.sleep(60 if exc.code == 503 else 2)
+                time.sleep(25 if exc.code in (502, 503, 504) else 2)
                 continue
             print(json.dumps({'ok': False, 'status': exc.code, 'error': detail}))
             raise SystemExit(2)
+        except (TimeoutError, urllib.error.URLError) as exc:
+            if attempt == 2:
+                print(json.dumps({'ok': False, 'run_receipt_id': payload['run_receipt_id'],
+                                  'error': type(exc).__name__, 'reconcile_same_run': True}))
+                raise SystemExit(2) from exc
+            time.sleep(15)
     artifact = state_file.parent / (args.phase+'-'+dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')+'.json')
     with artifact.open('x') as output:
         json.dump(result, output)
     if args.phase == 'begin':
-        if not state_file.exists():
-            with state_file.open('x') as output:
-                json.dump({k: payload[k] for k in ('automation_id', 'run_receipt_id', 'run_kind')}, output)
         audit = result['initial']['audit']
+        continuation = result['initial'].get('continuation', {})
         print(json.dumps({'ok': True, 'run_receipt_id': payload['run_receipt_id'], 'artifact': str(artifact),
                           'actual_tail': audit['actual_tail'], 'ledger_count': audit['ledger_count'],
-                          'sms_review_rows': audit['sms_review_rows'], 'contact_review_rows': audit['contact_review_rows']}))
+                          'sms_review_rows': audit['sms_review_rows'], 'contact_review_rows': audit['contact_review_rows'],
+                          'previous_run_id': continuation.get('from_run_id'),
+                          'incomplete_slot_ids': continuation.get('incomplete_slot_ids', []),
+                          'owner_review_required': continuation.get('needs_owner_review', False)}))
     elif args.phase == 'final':
         terminal = result['terminal']
         print(json.dumps({'ok': True, 'artifact': str(artifact), 'complete': terminal['complete'],
