@@ -351,11 +351,23 @@ function handleUnifiedSmsPost_(e) {
       } else {
         replySentResult = handleReplySent_(canonicalReceiptBody);
       }
-      if (typeof markPendingSmsSendComplete_ === "function") {
-        var completedReceipt = markPendingSmsSendComplete_(canonicalReceiptBody);
-        if (receiptCorrelation.send_kind === "crm_followup" && !completedReceipt.ok) {
-          throw new Error(completedReceipt.reason || "Could not confirm the handset send receipt");
-        }
+      // The phone must retain the original receipt unless both its applicable
+      // CRM write and the matching outbox commit succeeded. In particular, a
+      // successful I/X write does not make an unsuccessful outbox commit OK.
+      if (!replySentResult || replySentResult.ok !== true) return jsonOutput_({
+        ok: false,
+        retryable: true,
+        code: "SMS_RECEIPT_CRM_WRITE_UNCONFIRMED",
+        reason: "Retry the original receipt only; do not resend the SMS"
+      });
+      var completedReceipt = markPendingSmsSendComplete_(canonicalReceiptBody);
+      if (!completedReceipt || completedReceipt.ok !== true || completedReceipt.status !== "sent") {
+        return jsonOutput_({
+          ok: false,
+          retryable: true,
+          code: "SMS_RECEIPT_OUTBOX_WRITE_UNCONFIRMED",
+          reason: "Retry the original receipt only; do not resend the SMS"
+        });
       }
       try {
         if (typeof appendSmsDebugLog_ === "function") {
@@ -878,10 +890,14 @@ function validatePendingSmsSendReceipt_(body) {
   if (typeof isOwnerVideoProbeRowV20_ === "function" && isOwnerVideoProbeRowV20_(rows[matchIndex])) {
     return validateOwnerVideoProbeReceiptV20_(rows[matchIndex], body, matchIndex + 2);
   }
+  var recordedSentAt = rows[matchIndex][14];
   return {
     ok: true,
     pending_row: matchIndex + 2,
-    already_sent: String(rows[matchIndex][1] || "") === "sent",
+    // A prior attempt can have written the status before its timestamp write
+    // failed. Only acknowledge a replay as a duplicate after both are present.
+    already_sent: String(rows[matchIndex][1] || "") === "sent" &&
+      (headers.length < 15 || (!!recordedSentAt && isFinite(new Date(recordedSentAt).getTime()))),
     canonical_phone: normalizePhone_(rows[matchIndex][4]),
     canonical_reply_text: String(rows[matchIndex][5] || ""),
     send_kind: sendMetadata.indexOf("__initial_outreach__:") === 0
@@ -913,12 +929,14 @@ function updatePendingSmsSendStatus_(body, status, note) {
   if (matchIndex >= 0) {
     var matchRow = matchIndex + 2;
     sheet.getRange(matchRow, 2).setValue(status);
-    sheet.getRange(matchRow, 8).setValue(note || new Date());
     if (status === "sent" && headers.length >= 15) {
-      sheet.getRange(matchRow, 15).setValue(new Date());
       // A successful handset receipt is terminal proof. Do not leave a stale
       // retry or claim warning attached to an outbox row that is now sent.
       if (headers.length >= 16) sheet.getRange(matchRow, 16).setValue("");
+      sheet.getRange(matchRow, 8).setValue(note || new Date());
+      sheet.getRange(matchRow, 15).setValue(new Date());
+    } else {
+      sheet.getRange(matchRow, 8).setValue(note || new Date());
     }
     return { ok: true, pending_row: matchRow, status: status };
   }

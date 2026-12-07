@@ -72,6 +72,11 @@ def test_existing_attempt_is_never_a_new_send_candidate(state):
     followup[13]='2026-10-28T13:59:50Z'
     result=run([row],[initial,followup])
     assert result['items'][0]['status'] in {'blocked','pending'}
+    if state in {'send_started', 'uncertain'}:
+        assert result['items'][0]['next_action']=='reconcile_original_handset_receipt_only'
+        assert result['items'][0]['send_started_at']=='2026-10-28T13:59:50+00:00'
+    else:
+        assert 'next_action' not in result['items'][0]
     if state=='sent':
         assert result['items'][0]['reason']=='sent_receipt_sheet_readback_needed'
         row[8],row[23],row[11]='x',followup[14],followup[5]

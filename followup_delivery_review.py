@@ -151,8 +151,13 @@ def review(rows, entries, *, parse_time, elapsed, now, due_hours, grace_minutes,
                             and exact[0][0][1] in {"queued", "claimed", "send_started", "receipt_pending"}
                             else "blocked", reason="existing_attempt_reconcile_only")
                 if len(exact) == 1:
-                    item.update(request_id=exact[0][0][2], message_id=exact[0][0][3],
-                                outbox_status=exact[0][0][1])
+                    attempt = exact[0][0]
+                    item.update(request_id=attempt[2], message_id=attempt[3],
+                                outbox_status=attempt[1])
+                    started = parse_time(attempt[13])
+                    if attempt[1] in {"send_started", "uncertain"} and started and not attempt[14]:
+                        item["send_started_at"] = started.isoformat()
+                        item["next_action"] = "reconcile_original_handset_receipt_only"
             elif row[8] or row[23]:
                 item["reason"] = "existing_marker_requires_receipt_review"
             elif not row[7]:
