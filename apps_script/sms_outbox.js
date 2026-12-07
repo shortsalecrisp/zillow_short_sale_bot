@@ -2975,6 +2975,20 @@ function monitorSmsClaimStorageV36_() {
   } finally { lock.releaseLock(); }
 }
 
+function isInboundAnswerPendingV39_(row) {
+  var inbound = String(row && row[6] || "").trim();
+  return !!(String(row && row[16] || "").trim() && inbound &&
+    inbound.indexOf("__") !== 0 && !/^followup-video-/.test(String(row && row[3] || "")));
+}
+
+function pendingSmsClaimOrderV39_(rows) {
+  var answers = [], ordinary = [];
+  rows.forEach(function(row, index) {
+    (isInboundAnswerPendingV39_(row) ? answers : ordinary).push(index);
+  });
+  return answers.concat(ordinary);
+}
+
 function claimPendingSmsSendOnceV36_(body, storageRead) {
   var snapshot = readSmsClaimSheetV36_();
   var sheet = snapshot.sheet;
@@ -3062,7 +3076,11 @@ function claimPendingSmsSendOnceV36_(body, storageRead) {
       return buildPendingSmsClaimResponse_(rows[activeIndex], activeIndex + 2);
     }
 
-    for (var i = 0; i < rows.length; i++) {
+    // Existing active leases above retain precedence. New inbound answers do
+    // not wait behind a bulk outreach batch; every existing guard still runs.
+    var claimOrder = pendingSmsClaimOrderV39_(rows);
+    for (var claimPosition = 0; claimPosition < claimOrder.length; claimPosition++) {
+      var i = claimOrder[claimPosition];
       var status = String(rows[i][1] || "");
       var notBefore = new Date(rows[i][8]).getTime();
       var leaseUntil = new Date(rows[i][11]).getTime();
