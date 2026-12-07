@@ -3965,8 +3965,10 @@ function buildAutomaticSmsRetryRowV15_(row, now) {
   if (ownerSmsSourceMuteReasonV28_(row && row[4])) return null;
   var source = Array.isArray(row) ? row.slice() : [];
   if (isOwnerVideoProbeRowV20_(source)) return null;
-  // A missing receipt is not proof that the first personalized SMS failed.
-  if (/^followup-video-/.test(String(source[3] || ""))) return null;
+  // The handset may have sent after send-start authorization. Missing receipt
+  // alone must never cause a second scheduled follow-up (text or video).
+  if (/^followup-/.test(String(source[3] || "")) ||
+      /^__scheduled_followup__:/.test(String(source[6] || ""))) return null;
   if (source.length < SMS_PENDING_SEND_HEADERS_.length || Number(source[9] || 0) >= 2) return null;
   var retryRow = source.slice();
   retryRow[1] = "queued";

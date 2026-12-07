@@ -1903,7 +1903,7 @@ test("legacy first_name remains ordinary non-feature metadata", () => {
   assert.equal(enqueue(h, { ...legacy, first_name: "Jim" }).ok, true);
 });
 
-test("missing receipt cannot automatically retry feature payload; legacy retry stays unchanged", () => {
+test("missing receipt cannot automatically retry a scheduled follow-up, regardless of its ID format", () => {
   const h = harness();
   enqueue(h);
   const row = h.outbox.data[2];
@@ -1911,6 +1911,10 @@ test("missing receipt cannot automatically retry feature payload; legacy retry s
   row[9] = 1;
   assert.equal(h.context.buildAutomaticSmsRetryRowV15_(row, Date.now()), null);
   row[3] = "followup-2-oldhash";
+  assert.equal(h.context.buildAutomaticSmsRetryRowV15_(row, Date.now()), null);
+  row[3] = "old-message";
+  assert.equal(h.context.buildAutomaticSmsRetryRowV15_(row, Date.now()), null);
+  row[6] = "ordinary inbound reply context";
   assert.equal(h.context.buildAutomaticSmsRetryRowV15_(row, Date.now())[1], "queued");
 });
 
