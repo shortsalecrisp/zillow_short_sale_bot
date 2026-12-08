@@ -1,8 +1,36 @@
 # Uniform Conversion Comparison
 
-Current production script revision is r35. The owner ended the 50/50 experiment on November 25
+Current production script revision is r36. The owner ended the 50/50 experiment on November 25
 and selected v4 Turbo for all new conversations. This is an owner decision, not a proven
 statistical winner. Earlier releases and the closed comparison remain historical and are never pooled.
+
+## December 7: R36 mailbox and quiet transfer check
+
+Both provider branches were independently read back before the boundary
+`2026-12-08T02:24:02.195Z`; exclude its transition second. Release
+`maya_v4_production_20261207_r36`, policy `maya-v4-production-20261207-r36`.
+Flash remains inactive at 0%, version `agtvrsn_1801m99qe021env8r0e2n0c3m0ga`;
+v4 remains at 100%, version `agtvrsn_2901m99qe3b8ehgs5rxppjray89e`.
+
+All completed mailbox and recorded-exit routes go through an authenticated, read-only
+provider-history check. A normal first-attempt invitation requires a signed receipt, at least ten
+seconds of elapsed server time and the same caller history. A completed carrier recording-ready
+instruction immediately following a completed matching invitation is the explicit exception.
+A text option does not negate an invitation. A repeated completed menu, unrelated mailbox,
+terminal recording, or recognized attempt-two mailbox cannot reach native voicemail.
+Unknown, stale, or failed checks do not authorize speech, delivery, or retry. The existing
+live-person, pending-question, consent, opt-out, takeover and call-window safeguards are unchanged.
+
+The shared availability tool was cloned with only forced pre-tool speech turned off. Hold audio,
+interruptibility, endpoint, schema, approval and conference gates were preserved. Initial checks
+were authenticated synthetic requests without provider conversations. Playback and organic outcomes
+remain unverified.
+
+The branch verifier still uses three GETs. Use a separate GET each for the new quiet availability
+tool and mailbox guard using `verifyLiveTransferAudio` and `verifyLiveMailboxGuard`. Their exact
+identities, full config hashes, original root and protected-platform hashes, and the new shared
+and workflow digests are pinned in `src/scripts/verifyElevenLabsComparison.mjs`. No new shape
+exceptions or allocation updates were made. R35 is historical and must not be pooled with R36.
 
 ## December 5: R35 provider readback normalization
 

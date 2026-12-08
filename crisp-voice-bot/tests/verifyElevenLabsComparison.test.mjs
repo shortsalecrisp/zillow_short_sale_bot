@@ -104,6 +104,23 @@ test('approved December 2 response defaults are exact and nonmutating',()=>{
   const nested={workspace_overrides:{nested:{additional_post_call_webhooks:[]}}};assert.deepEqual(validator.comparisonPlatformSettings(nested),nested);
 });
 
+test('the mailbox guard tool requires a separate exact read-only config check', async () => {
+  const cfg = { name: 'validate_recorded_mailbox', pre_tool_speech: 'off', assignments: [{ value_path: 'decision' }] };
+  const expected = { toolId: 'tool_syntheticguard', configHash: digest(cfg) };
+  let gets = 0;
+  const fetcher = async (url, options) => {
+    assert.ok(url.endsWith('/tools/' + expected.toolId));
+    assert.equal(options.method, 'GET');
+    gets++;
+    return { ok: true, json: async () => ({ id: expected.toolId, tool_config: cfg }) };
+  };
+  assert.deepEqual(await validator.verifyLiveMailboxGuard({ apiKey: 'synthetic', expected }, fetcher),
+    { ok: true, readOnly: true, ...expected });
+  assert.equal(gets, 1);
+  cfg.pre_tool_speech = 'force';
+  await assert.rejects(validator.verifyLiveMailboxGuard({ apiKey: 'synthetic', expected }, fetcher), /config drifted/);
+});
+
 test('only an own null conversation max-duration warning is a response default', () => {
   const base=fixture();base.conversation_config.conversation={protected:true};
   const fresh=structuredClone(base);fresh.conversation_config.conversation.max_duration_warning_seconds=null;

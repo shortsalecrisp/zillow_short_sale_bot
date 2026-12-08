@@ -100,7 +100,7 @@ export const R35_PRODUCTION = {
   ...R8_COMPARISON,
   cohort: 'maya_v4_production_20261204_r35',
   startedAt: '2026-12-04T14:01:31.139Z',
-  endedAt: null,
+  endedAt: '2026-12-08T02:24:02.195Z',
   sharedHash: 'd23c764303c7ef4b1ea9f4a0e06440ecbea0beb04c13043ddb9cae47363d76a1',
   workflowHash: 'd6c9f6b59e6d103a44214ae9b09a79ce01777f01d0510108748c373a1f36862c',
   protectedPlatformHash: 'a94b7dd567e8d647b306ca177adc9a8cb07037a59c6b939c047610c9f2d20434',
@@ -108,6 +108,29 @@ export const R35_PRODUCTION = {
     {...R8_COMPARISON.arms[0],versionId:'agtvrsn_1701m90nr1v0edfsq3vm7qc3cs04'},
     {...R8_COMPARISON.arms[1],versionId:'agtvrsn_4001m90nr6xqfmnbqgf7m5akz87w'},
   ],
+};
+
+export const R36_PRODUCTION = {
+  ...R35_PRODUCTION,
+  cohort: 'maya_v4_production_20261207_r36',
+  startedAt: '2026-12-08T02:24:02.195Z',
+  endedAt: null,
+  sharedHash: 'dc8c40dea9ff563d7a81e50c52dc2dee390444e6f4d8f6fbe2f5d71559e8a288',
+  workflowHash: '0362c95489d3ef9c7705db58159eb099489407173f20f7065da0182d16bedfe3',
+  arms: [
+    {...R35_PRODUCTION.arms[0],versionId:'agtvrsn_1801m99qe021env8r0e2n0c3m0ga'},
+    {...R35_PRODUCTION.arms[1],versionId:'agtvrsn_2901m99qe3b8ehgs5rxppjray89e'},
+  ],
+  waitingAudio: {
+    ...R35_PRODUCTION.waitingAudio,
+    availabilityToolId: 'tool_0401m99q1f2jfx1rkbprwys29eqa',
+    availabilityToolHash: '6198e3a597d0ed90d4f6f41147798f8647ebd37cdd03b40c5af679ec8b6cb7c5',
+    preToolSpeech: 'off',
+  },
+  mailboxGuard: {
+    toolId: 'tool_0001m99q1ex5ety9hat1qpf9zpqz',
+    configHash: 'f8558dd13bc320cd2b461ebd51fa3fd17e48a9febe283a8075ae8a19fa918434',
+  },
 };
 
 export const canonical = value => Array.isArray(value) ? value.map(canonical)
@@ -282,7 +305,7 @@ export function validateComparison(agents, allocation, expected = R28_COMPARISON
   return validatePinnedAllocation(agents, allocation, expected, [50, 50]);
 }
 
-export function validateV4Production(agents, allocation, expected = R35_PRODUCTION) {
+export function validateV4Production(agents, allocation, expected = R36_PRODUCTION) {
   return { ...validatePinnedAllocation(agents, allocation, expected, [0, 100]), mode: 'v4_production',
     productionStartedAt: '2026-11-25T17:40:58.963Z', comparisonEndedAt: '2026-11-25T17:40:58.101Z' };
 }
@@ -345,6 +368,16 @@ function normalizeR35PlatformDefaults(settings) {
   return settings;
 }
 
+export function comparisonV4MailboxReleaseBody(agent) {
+  const body = comparisonBody(agent);
+  normalizeR35BodyDefaults(body);
+  return body;
+}
+
+export function comparisonV4MailboxReleasePlatform(settings) {
+  return normalizeR35PlatformDefaults(withoutNullLauncherStyles(settings));
+}
+
 function validatePinnedAllocation(agents, allocation, expected, percentages) {
   assert.equal(agents.length, 2, 'Exactly two provider readbacks required');
   const results = allocation?.results;
@@ -352,7 +385,8 @@ function validatePinnedAllocation(agents, allocation, expected, percentages) {
     'Complete provider branch allocation required');
   const active = results.filter(branch => !branch.is_archived && branch.current_live_percentage > 0);
   assert.equal(active.length, percentages.filter(value => value > 0).length, 'Unexpected live branch allocation');
-  const isR35Production = expected.cohort === R35_PRODUCTION.cohort && percentages[0] === 0 && percentages[1] === 100;
+  const usesMailboxReadbackDefaults = [R35_PRODUCTION.cohort, R36_PRODUCTION.cohort].includes(expected.cohort) &&
+    percentages[0] === 0 && percentages[1] === 100;
   const bodies = [];
   const arms = agents.map((agent, index) => {
     const arm = expected.arms[index];
@@ -363,14 +397,13 @@ function validatePinnedAllocation(agents, allocation, expected, percentages) {
     assert.ok(results.some(branch => branch.id === arm.branchId && !branch.is_archived
       && branch.current_live_percentage === percentages[index]),
       `${arm.name}: exact ${percentages.join('/')} live traffic required`);
-    const body = comparisonBody(agent);
-    if (isR35Production) normalizeR35BodyDefaults(body);
+    const body = usesMailboxReadbackDefaults ? comparisonV4MailboxReleaseBody(agent) : comparisonBody(agent);
     bodies.push(body);
     assert.equal(digest(body), expected.sharedHash, `${arm.name}: shared configuration digest mismatch`);
     assert.equal(digest(body.workflow), expected.workflowHash, `${arm.name}: workflow digest mismatch`);
     if (expected.protectedPlatformHash) {
-      const platform = withoutNullLauncherStyles(agent.platform_settings);
-      assert.equal(digest(isR35Production ? normalizeR35PlatformDefaults(platform) : platform), expected.protectedPlatformHash,
+      const platform = usesMailboxReadbackDefaults ? comparisonV4MailboxReleasePlatform(agent.platform_settings) : withoutNullLauncherStyles(agent.platform_settings);
+      assert.equal(digest(platform), expected.protectedPlatformHash,
         `${arm.name}: protected platform digest mismatch`);
     }
     return { name: arm.name, branchId: agent.branch_id, versionId: agent.version_id,
@@ -381,7 +414,7 @@ function validatePinnedAllocation(agents, allocation, expected, percentages) {
     const normalized = agents.map(agent => {
       if (key !== 'platform_settings') return agent[key] ?? null;
       const platform = comparisonPlatformSettings(agent[key] ?? null);
-      return isR35Production ? normalizeR35PlatformDefaults(platform) : platform;
+      return usesMailboxReadbackDefaults ? normalizeR35PlatformDefaults(platform) : platform;
     });
     assert.equal(digest(normalized[0]), digest(normalized[1]), `${key}: protected arm mismatch`);
   }
@@ -393,7 +426,7 @@ export async function verifyLiveComparison({ apiKey, expected = R28_COMPARISON }
   return verifyLivePinnedAllocation({ apiKey, expected }, validateComparison, fetcher);
 }
 
-export async function verifyLiveV4Production({ apiKey, expected = R35_PRODUCTION }, fetcher = fetch) {
+export async function verifyLiveV4Production({ apiKey, expected = R36_PRODUCTION }, fetcher = fetch) {
   return verifyLivePinnedAllocation({ apiKey, expected }, validateV4Production, fetcher);
 }
 
@@ -411,7 +444,7 @@ async function verifyLivePinnedAllocation({ apiKey, expected }, validate, fetche
 }
 
 // Separate from the canonical three-GET arm verifier: shared webhook settings are independent resources.
-export async function verifyLiveTransferAudio({ apiKey, expected = R8_COMPARISON.waitingAudio }, fetcher = fetch) {
+export async function verifyLiveTransferAudio({ apiKey, expected = R36_PRODUCTION.waitingAudio }, fetcher = fetch) {
   assert.ok(apiKey && /^tool_[a-z0-9]+$/.test(expected?.availabilityToolId ?? ''), 'Exact availability audio tool required');
   const r = await fetcher('https://api.elevenlabs.io/v1/convai/tools/' + expected.availabilityToolId,
     { method: 'GET', headers: { 'xi-api-key': apiKey }, signal: AbortSignal.timeout(45000) });
@@ -423,8 +456,23 @@ export async function verifyLiveTransferAudio({ apiKey, expected = R8_COMPARISON
   assert.equal(c.name, 'live_transfer_requested'); assert.equal(c.tool_call_sound, expected.sound);
   assert.equal(c.tool_call_sound_behavior, 'always'); assert.equal(c.interruption_mode, 'allow');
   assert.equal(c.disable_interruptions, false); assert.equal(c.response_timeout_secs, 60);
+  if (expected.preToolSpeech === 'off') {
+    assert.equal(c.pre_tool_speech, 'off'); assert.equal(c.force_pre_tool_speech, false);
+  }
   return { ok: true, readOnly: true, toolId: t.id, configHash, sound: c.tool_call_sound,
     behavior: 'always', interruptible: true, responseTimeoutSeconds: 60, audioPlaybackVerified: false };
+}
+
+export async function verifyLiveMailboxGuard({ apiKey, expected = R36_PRODUCTION.mailboxGuard }, fetcher = fetch) {
+  assert.ok(apiKey && /^tool_[a-z0-9]+$/.test(expected.toolId), 'Exact mailbox guard required');
+  const response = await fetcher('https://api.elevenlabs.io/v1/convai/tools/' + expected.toolId,
+    { method: 'GET', headers: { 'xi-api-key': apiKey }, signal: AbortSignal.timeout(45000) });
+  assert.ok(response.ok, `Mailbox tool read failed HTTP ${response.status}`);
+  const tool = await response.json();
+  assert.equal(tool.id, expected.toolId, 'Mailbox guard identity mismatch');
+  const configHash = digest(comparisonAvailabilityTool(tool.tool_config));
+  assert.equal(configHash, expected.configHash, 'Mailbox guard config drifted');
+  return { ok: true, readOnly: true, toolId: tool.id, configHash };
 }
 
 if (path.resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
