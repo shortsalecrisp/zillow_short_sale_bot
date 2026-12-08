@@ -36,6 +36,19 @@ test("carrier readiness is an exception only immediately after a completed, rele
   assert.equal(run([mailbox], { attempt: 2 }).decision, "exit");
 });
 
+test("a faster-text alternative in either order remains an ordinary voicemail invitation", () => {
+  const greetings = [
+    "You have reached Alex Example with Example Realty. I'm sorry to have missed your call, but if you will leave me your name, number, and a brief message, I will get back with you as soon as possible. For a quicker response, you may also send me a text. Thank you for your call. Have a blessed day.",
+    "Hello. You've reached Alex Owner for Grove Realty. Thank you for calling. Unfortunately, I can't take your call at this time, but please feel free to leave me a message, or for a faster response, you can send me a text. Thank you so much, and I look forward to talking to you soon.",
+  ];
+  for (const greeting of greetings) {
+    assert.equal(run([greeting]).decision, "settle");
+    assert.equal(run([greeting], { attempt: 2 }).decision, "exit");
+  }
+  assert.equal(run([
+    "Hi, this is Giselle. Thank you so much for calling. I am unable to answer the phone right now, but if you would, please leave a message or for a faster response, please feel free to text me. I look forward to talking with you soon, and you have a wonderful day.",
+  ]).decision, "exit");
+});
 test("repeated completed menus, terminal mailboxes and unrelated recordings never authorize a message", () => {
   assert.equal(run([menu]).decision, "hold");
   assert.equal(run([menu, menu]).decision, "exit");
