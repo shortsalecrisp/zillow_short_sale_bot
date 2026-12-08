@@ -29,7 +29,7 @@ function normalize(value: string): string {
   return value.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ").trim();
 }
 
-function readHistory(value: unknown): HistoryEntry[] | null {
+export function readProviderConversationHistory(value: unknown): HistoryEntry[] | null {
   if (typeof value !== "string" || Buffer.byteLength(value, "utf8") > MAX_TERMINAL_HISTORY_BYTES) return null;
   let parsed: unknown;
   try { parsed = JSON.parse(value); } catch { return null; }
@@ -206,7 +206,7 @@ export function assessElevenLabsTerminalPermission(input: unknown, requestId = r
   if (!isRecord(input) || typeof input.conversation_id !== "string"
     || !/^conv_[a-zA-Z0-9]{10,80}$/.test(input.conversation_id)) return response;
   response.conversation_id = input.conversation_id;
-  const entries = readHistory(input.history);
+  const entries = readProviderConversationHistory(input.history);
   if (!entries) return response;
   response.ok = true;
   const callerMessages = entries.filter((entry) => entry.role === "user").map((entry) => entry.message!);

@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { assessElevenLabsTerminalPermission } from "../lib/elevenLabsTerminalPermission";
+import { assessElevenLabsMailboxPermission } from "../lib/elevenLabsMailboxPermission";
 
 export function createElevenLabsTerminalRouter(secret: string | undefined): Router {
   const router = Router();
@@ -23,6 +24,10 @@ export function createElevenLabsTerminalRouter(secret: string | undefined): Rout
   });
   router.post("/validate-ending", (req: Request, res: Response) => {
     const result = assessElevenLabsTerminalPermission(req.body);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+  router.post("/validate-mailbox", (req: Request, res: Response) => {
+    const result = assessElevenLabsMailboxPermission(req.body, secret!);
     res.status(result.ok ? 200 : 400).json(result);
   });
   return router;

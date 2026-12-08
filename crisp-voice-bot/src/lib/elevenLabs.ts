@@ -471,6 +471,8 @@ export function buildElevenLabsOutboundCallBody(params: {
     declaredConversationPolicyVersion: params.metadata.declaredConversationPolicyVersion ?? VOICE_CONVERSATION_POLICY_VERSION,
     terminal_permission: false,
     terminal_decision: "reset",
+    mailbox_decision: "hold",
+    mailbox_wait_token: "",
     voicemailMessage: buildVoicemailMessage(streetAddress, params.metadata.callAttemptNumber, voiceVariant.assistantName),
     testMode: params.metadata.testMode,
     liveTransferNumber: config.liveTransferNumber,
