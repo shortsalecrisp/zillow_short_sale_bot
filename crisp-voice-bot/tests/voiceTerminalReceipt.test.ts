@@ -112,6 +112,29 @@ test("zero-duration technical recovery remains distinct from a genuine call and 
   await assert.rejects(updateVoiceLeadRow(6370, technical, async () => sheet(changed.row), async () => receipt), /identity changed/);
 });
 
+test("an exact accepted zero-duration disconnect preserves the attempt and closes only its cold lane", async () => {
+  const { updateVoiceLeadRow } = await import("../src/lib/updateVoiceLeadRow");
+  const { ACCEPTED_ZERO_DURATION_REVIEW } = await import("../src/lib/voiceTerminalReceipt");
+  const { row, receipt, payload } = fixture();
+  Object.assign(row, { 10: "", 13: "", 16: "", 19: "" });
+  const sent = row[32];
+  const accepted = { ...receipt, transcript: [], has_audio: true,
+    metadata: { ...receipt.metadata, call_duration_secs: 0, accepted_time_unix_secs: receipt.metadata.start_time_unix_secs,
+      termination_reason: "Client disconnected: 1000" } };
+  const update = { ...payload, callResult: ACCEPTED_ZERO_DURATION_REVIEW, voiceReceiptOnly: true };
+  for (const invalid of [receipt, { ...accepted, transcript: [{ message: "Hello" }] },
+    { ...accepted, metadata: { ...accepted.metadata, accepted_time_unix_secs: null } },
+    { ...accepted, metadata: { ...accepted.metadata, duration_secs: 0, call_duration_secs: 1 } }]) {
+    await assert.rejects(updateVoiceLeadRow(6370, update, async () => sheet(row), async () => invalid), /does not match/);
+  }
+  await updateVoiceLeadRow(6370, update, async () => sheet(row), async () => accepted);
+  assert.equal(row[33], ACCEPTED_ZERO_DURATION_REVIEW);
+  assert.equal(row[32], sent);
+  assert.equal(row[10], "");
+  assert.deepEqual(row.slice(29, 32), ["", "", ""]);
+  assert.ok(String(row[41]).includes("CODEX_VOICE_TERMINAL_RECEIPT_V1"));
+});
+
 test("exact invalid-number initiation records its failure without inventing N, a retry or a genuine call", async () => {
   const { updateVoiceLeadRow } = await import("../src/lib/updateVoiceLeadRow");
   for (const attempt of [1, 2]) {

@@ -25,6 +25,7 @@ import { postSheetUpdate, requestVoiceQueueRefill } from "./sheetUpdateClient";
 import { updateVoiceLeadRow } from "./updateVoiceLeadRow";
 import { isFinalUnansweredVoiceResult } from "./voiceFinalUnanswered";
 import { shouldContinuePostCallFallback } from "./voiceOutcomeRecovery";
+import { ACCEPTED_ZERO_DURATION_REVIEW, isAcceptedZeroDurationDisconnect } from "./voiceTerminalReceipt";
 import { transportFailureKind } from "./voiceTransportRecovery";
 import type { CallMetadata, SheetUpdateRequest } from "../types";
 
@@ -1973,6 +1974,14 @@ export function shouldTreatAsIdentityMismatchVoicemail(
   const mentionsExpectedTarget =
     Boolean(expected && new RegExp(`\\b${expected}\\b`).test(text)) ||
     Boolean(expectedLast && new RegExp(`\\b${expectedLast}\\b`).test(text));
+  const recordedNewspaperOffice =
+    /\b(?:thank you for (?:calling|contacting)|welcome to)\b.{0,80}\b(?:bulletin|newspaper|gazette)\b/.test(text) &&
+    /\bclassified(?:s| ads| advertising)\b/.test(text) &&
+    /\b(?:menu options and extension|(?:press|dial)\s+(?:\d|one|two|three|four|five|six|seven|eight|nine|zero))\b/.test(text) &&
+    userMessages(conversation).some(isCompletedRecordedMailboxGreeting);
+  if (recordedNewspaperOffice && !mentionsExpectedTarget &&
+      !hasLiveHumanAfterAutomatedScreening(conversation) &&
+      !hasReciprocalListingConversation(conversation.transcript ?? [])) return true;
   const namedGreeting = text.match(
     /\b(?:you(?:'ve| have) reached|this is|mailbox (?:for|belonging to)|voicemail (?:for|of))\s+([a-z][a-z'-]*)(?:\s+([a-z][a-z'-]*))?\b/,
   );
@@ -2715,6 +2724,20 @@ async function processPostCallOutcomeForConversationUnlocked(
     ...payload, voiceTerminalReceipt: { conversationId, phone: metadata.requestedPhone,
       fullName: metadata.fullName, listingAddress: metadata.listingAddress },
   });
+
+  if (isAcceptedZeroDurationDisconnect(conversation)) {
+    const outcome = "Provider accepted call but disconnected at zero seconds; no automatic retry";
+    await persistSheetUpdate({
+      rowNumber: metadata.rowNumber,
+      callAttemptNumber: metadata.callAttemptNumber,
+      callResult: ACCEPTED_ZERO_DURATION_REVIEW,
+      voiceReceiptOnly: true,
+      voiceNotes: buildPerformanceNotes(outcome),
+    });
+    conversationsWithoutQueueRefill.add(conversationId);
+    processedConversationIds.add(conversationId);
+    return true;
+  }
 
   // A verified callback is stronger than an earlier affirmative needs answer or
   // a generic hangup. Save notification work before lead persistence can fail.

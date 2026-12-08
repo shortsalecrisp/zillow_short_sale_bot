@@ -26,6 +26,21 @@ export type VoiceTerminalReceiptProof = {
   listingAddress: string;
 };
 
+export const ACCEPTED_ZERO_DURATION_REVIEW = "accepted_zero_duration_review";
+
+export function isAcceptedZeroDurationDisconnect(value: unknown): boolean {
+  const detail = value as { status?: string; transcript?: unknown; metadata?: {
+    accepted_time_unix_secs?: unknown; call_duration_secs?: unknown; termination_reason?: unknown;
+  } } | null;
+  const metadata = detail?.metadata;
+  const accepted = metadata?.accepted_time_unix_secs;
+  return detail?.status === "done" && metadata?.call_duration_secs === 0 &&
+    typeof accepted === "number" && Number.isFinite(accepted) && accepted > 0 &&
+    Array.isArray(detail.transcript) && detail.transcript.length === 0 &&
+    typeof metadata?.termination_reason === "string" &&
+    /^Client disconnected: 1000\b/i.test(metadata.termination_reason);
+}
+
 export async function fetchVoiceTerminalReceipt(id: string): Promise<unknown> {
   if (!/^conv_[a-zA-Z0-9]+$/.test(id) || !config.elevenLabs.apiKey) throw new Error("Terminal receipt lookup unavailable");
   const response = await axios.get(`${config.elevenLabs.baseUrl}/v1/convai/conversations/${id}`, {
@@ -38,6 +53,7 @@ export function verifyVoiceTerminalReceipt(
   rowNumber: number, row: unknown[], attempt: number | undefined,
   proof: VoiceTerminalReceiptProof, receipt: unknown,
   allowUnplacedFailure = false,
+  requireAcceptedZeroDurationDisconnect = false,
 ): void {
   if (attempt !== 1 && attempt !== 2) throw new Error("Terminal receipt attempt is invalid");
   const sentAt = parseVoiceBotDate(row[attempt === 1 ? 32 : 39])?.toISOString();
@@ -53,8 +69,10 @@ export function verifyVoiceTerminalReceipt(
     detail.metadata?.call_duration_secs === 0 && detail.metadata.accepted_time_unix_secs === null &&
     ![detail.has_audio, detail.has_user_audio, detail.has_response_audio].includes(true) &&
     !(detail.transcript ?? []).some(turn => typeof turn.message === "string" && turn.message.trim());
-  if (!config.elevenLabs.agentId || detail?.conversation_id !== proof.conversationId ||
-      (!(Number(detail?.metadata?.call_duration_secs) > 0) && !unplacedFailure) ||
+  const durationMatches = requireAcceptedZeroDurationDisconnect
+    ? isAcceptedZeroDurationDisconnect(detail)
+    : Number(detail?.metadata?.call_duration_secs) > 0 || unplacedFailure;
+  if (!config.elevenLabs.agentId || detail?.conversation_id !== proof.conversationId || !durationMatches ||
       !isMatchingTerminalVoiceReceipt(receipt, rowNumber, {
         phone, callAttemptNumber: attempt, sentAt, previousResult: normalizeString(row[attempt === 1 ? 33 : 40]),
         fullName: proof.fullName, listingAddress: proof.listingAddress,

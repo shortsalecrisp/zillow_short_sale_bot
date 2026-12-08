@@ -1384,6 +1384,27 @@ test("post-call fallback identifies wrong-person and unrelated-business voicemai
   );
 });
 
+test("newspaper switchboard followed by a classifieds mailbox is not listing-agent voicemail", async () => {
+  const { getAuthoritativeTerminalCallResult } = await import("../src/lib/elevenLabsPostCall");
+  const transcript = [
+    { role: "user", message: "Hello. Thank you for contacting the River Bulletin. Please listen carefully to the menu options and extension followed by the pound sign. Publisher, 119. Classified, legal ads, invoices or accounts receivable, 117." },
+    { role: "user", message: "Please stay on the line while your call is transferred to the operator." },
+    { role: "user", message: "Hi, you've reached Brenda, office coordinator at extension 117. If you have questions about classifieds or regarding invoices, please leave your name and number and brief message, and I will get back to you as soon as I can. Thank you. Have a great day." },
+  ];
+  assert.equal(getAuthoritativeTerminalCallResult({ status: "done", transcript }, 1, { firstName: "Alex" }),
+    "identity_mismatch_voicemail");
+  const live = [
+    ...transcript,
+    { role: "user", message: "Hello, Alex speaking. What is this about?" },
+    { role: "agent", message: "Is 123 Main Street your listing?" },
+    { role: "user", message: "Yes." },
+    { role: "agent", message: "Would help with lender paperwork be useful for this listing?" },
+    { role: "user", message: "Yes." },
+  ];
+  assert.notEqual(getAuthoritativeTerminalCallResult({ status: "done", transcript: live }, 1, { firstName: "Alex" }),
+    "identity_mismatch_voicemail");
+});
+
 test("reviewed target-name variants do not become identity-mismatch voicemail", async () => {
   const { shouldTreatAsIdentityMismatchVoicemail } = await import("../src/lib/elevenLabsPostCall");
   const monty = {

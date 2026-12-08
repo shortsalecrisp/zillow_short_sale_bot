@@ -7,7 +7,7 @@ import { VOICE_OVERDUE_FALLBACK_MARKER } from "./voiceOverdueFallback";
 import { finalUnansweredPreservationReason, isFinalUnansweredVoiceResult } from "./voiceFinalUnanswered";
 import { voiceOutcomeRecoveryBlockReason, voiceReconciliationStateHash, type VoiceOutcomeRecoveryProof } from "./voiceOutcomeRecovery";
 import { getInboundQuietGate } from "./voiceSafety";
-import { fetchVoiceTerminalReceipt, verifyVoiceTerminalReceipt, verifyUnresolvedIvrFirstAttemptReceipt, type VoiceTerminalReceiptProof } from "./voiceTerminalReceipt";
+import { ACCEPTED_ZERO_DURATION_REVIEW, fetchVoiceTerminalReceipt, verifyVoiceTerminalReceipt, verifyUnresolvedIvrFirstAttemptReceipt, type VoiceTerminalReceiptProof } from "./voiceTerminalReceipt";
 import { reviewedDispositionState, verifyReviewedDisposition, type ReviewedVoiceDisposition } from "./voiceReviewedDisposition";
 import {
   appendVoiceNotesValue,
@@ -228,6 +228,10 @@ export function buildVoiceLeadRowWrites(
     throw new Error("Voice reconciliation held: owning state changed");
   }
   const protectedReason = finalUnansweredPreservationReason(rowValues);
+  const acceptedDisconnect = updates.callResult === ACCEPTED_ZERO_DURATION_REVIEW;
+  if (acceptedDisconnect && (!updates.voiceReceiptOnly || !terminalReceiptVerified)) {
+    throw new Error("Accepted zero-duration review requires receipt-only verified proof");
+  }
   if (updates.voiceReceiptOnly && !updates.voiceTerminalReceipt) throw new Error("Receipt-only recovery requires terminal proof");
   if (!ivrReconciliation && updates.voiceTerminalReceipt && (updates.voiceReceiptOnly || (protectedReason && protectedReason !== "missing_first_attempt_history"))) {
     const id = updates.voiceTerminalReceipt.conversationId;
@@ -236,7 +240,14 @@ export function buildVoiceLeadRowWrites(
     }
     const resultColumn = updates.callAttemptNumber === 2 ? VOICE_BOT_COL_CALL_2_RESULT : VOICE_BOT_COL_CALL_1_RESULT;
     const oldResult = String(rowValues[resultColumn - 1] ?? "").trim();
-    if (!oldResult || oldResult === "call_start_reconciled") addWrite(writes, resultColumn, "callResult", updates.callResult);
+    if (!oldResult || oldResult === "call_start_reconciled" ||
+        (acceptedDisconnect && oldResult === "call_start_receipt_missing")) {
+      addWrite(writes, resultColumn, "callResult", updates.callResult);
+      if (acceptedDisconnect && !protectedReason && !String(rowValues[9] ?? "").trim()) {
+        addWrite(writes, VOICE_BOT_COL_RESPONSE_STATUS, "responseStatus",
+          "Provider accepted call but disconnected at zero seconds; no automatic retry");
+      }
+    }
     // Retire only this completed cold lane, never an agreed callback schedule.
     if (String(rowValues[30] ?? "") === `voice_call_${updates.callAttemptNumber}_due` &&
         !String(rowValues[38] ?? "").trim() && ["", "no", "false", "0"].includes(String(rowValues[37] ?? "").trim().toLowerCase())) {
@@ -381,7 +392,8 @@ async function writeVoiceLeadRow(
       "provider_llm_failure", "call_failed_before_completion", "call_failed_before_completion_retryable",
       "call_failed_invalid_number", "provider_destination_blocked"]
       .includes(updates.callResult ?? "");
-    verifyVoiceTerminalReceipt(rowNumber, fresh, updates.callAttemptNumber, updates.voiceTerminalReceipt, receipt, unplacedTechnicalFailure);
+    verifyVoiceTerminalReceipt(rowNumber, fresh, updates.callAttemptNumber, updates.voiceTerminalReceipt, receipt,
+      unplacedTechnicalFailure, updates.callResult === ACCEPTED_ZERO_DURATION_REVIEW);
     if (ivrReconciliation) verifyUnresolvedIvrFirstAttemptReceipt(receipt);
     rowValues = fresh;
     terminalReceiptVerified = true;
@@ -496,8 +508,11 @@ async function writeVoiceLeadRow(
     ]);
     const expectedProof = writes.filter((write) => terminalReceiptVerified || updates.voiceExpectedStateHash || updates.voiceOutcomeRecoveryProof || proofColumns.has(write.columnNumber));
     if (!expectedProof.length) throw new Error("Terminal outcome readback has no owning proof fields");
+    const acceptedDisconnectResponseWritten = updates.callResult === ACCEPTED_ZERO_DURATION_REVIEW &&
+      writes.some(w => w.columnNumber === VOICE_BOT_COL_RESPONSE_STATUS);
     if (terminalReceiptVerified && receiptOnlyPersistence && !verifiedDisposition && [0, 1, 2, 4, 5, 6, 9, 10, 13, 15, 16, 19, 32, 35, 36, 37, 38, 39]
-      .some(i => String(verifiedRow[i] ?? "") !== String(rowValues[i] ?? ""))) {
+      .some(i => !(i === VOICE_BOT_COL_RESPONSE_STATUS - 1 && acceptedDisconnectResponseWritten) &&
+        String(verifiedRow[i] ?? "") !== String(rowValues[i] ?? ""))) {
       throw new Error("Protected terminal receipt readback changed owning history or preferences");
     }
     if (updates.voiceOutcomeRecoveryProof &&
