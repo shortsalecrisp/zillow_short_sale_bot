@@ -4225,6 +4225,40 @@ def test_sms_speed_question_answers_delay_mechanism_and_preserves_guards(monkeyp
     assert source["reply_text"] == "I'm sorry, I thought I saw it in the listing but I may have misread it."
 
 
+def test_sms_short_sale_process_question_uses_safe_answer_without_model(monkeypatch):
+    module, _sheet, sender = _import_webhook_server(
+        monkeypatch, sender_result=FakeSendResult(success=True),
+    )
+    def no_model(*args, **kwargs):
+        raise AssertionError("Routine service explanation must not require AI")
+    monkeypatch.setattr(module, "_sms_openai_decision", no_model)
+    question = "Hello nice to hear from you. Can you explain me how do you work with short sales?"
+    expected = (
+        "I handle the lender side of the short sale, including the paperwork, calls, follow-up, "
+        "and negotiations through approval. It takes that work off your plate so you can focus on the listing and client."
+    )
+    for text in (question, "How do you work with short sales?", "Can you explain how you work on a short sale?",
+                 "How does your short-sale process work?", "Please explain your short sale process."):
+        decision = module._sms_build_decision({}, text)
+        assert decision["reply_text"] == expected
+        assert decision["handoff_needed"] is False
+        assert decision["block_reply"] is False
+    compound = module._sms_build_decision({}, question + " How much is your fee?")
+    assert "paperwork" in compound["reply_text"]
+    assert "$5000" in compound["reply_text"] or "$5,000" in compound["reply_text"]
+    assert compound["handoff_needed"] is False
+    for extra in (" What is your success rate?", " Can you reduce your fee to $1000?"):
+        held = module._sms_build_decision({}, question + extra)
+        assert held["handoff_needed"] is True
+        assert held["block_reply"] is True
+    for fields in ({"human_override": "TRUE"}, {"handoff_flag": "TRUE", "ai_state": "handoff"}):
+        assert module._sms_build_decision(fields, question)["block_reply"] is True
+    assert module._sms_build_decision({}, question + " Stop texting me.")["block_reply"] is True
+    for unrelated in ("How do you work?", "How do you work with software?", "Explain your tax process."):
+        assert not module._sms_is_short_sale_process_explanation_question(unrelated)
+    assert sender.calls == []
+
+
 def test_sms_expedited_compound_fee_question_answers_both_parts(monkeypatch):
     module, _sheet, _sender = _import_webhook_server(
         monkeypatch, sender_result=FakeSendResult(success=True),

@@ -7950,6 +7950,17 @@ def _sms_enforce_service_scope(decision: Dict[str, Any], row_obj: Dict[str, str]
     return _sms_service_scope_decision(row_obj)
 
 
+def _sms_is_short_sale_process_explanation_question(text: str) -> bool:
+    text = _sms_normalize_whitespace(str(text or "").lower())
+    return bool(re.search(
+        r"\bhow\s+(?:(?:do|can|would|will)\s+)?you\s+(?:work|help|assist)\s+(?:with|on)\s+"
+        r"(?:(?:a|the|our|my|this|your)\s+)?short[- ]sales?\b"
+        r"|\bhow\s+does\s+(?:(?:your|the|this|a)\s+)?short[- ]sale\s+(?:process|service)\s+work\b"
+        r"|\b(?:explain|describe|walk me through)\s+(?:(?:your|the|this|a)\s+)?short[- ]sale\s+(?:process|service)\b",
+        text,
+    ))
+
+
 def _sms_question_priority_decision(
     row_obj: Dict[str, str], inbound_text: str, received_at: Any = None
 ) -> Optional[Dict[str, Any]]:
@@ -8046,7 +8057,7 @@ def _sms_question_priority_decision(
             r"|\b(?:do|will|would|can|could)\s+you\s+(?:collect|gather|get|organize|handle)\b.{0,80}\b(?:documents?|docs?|paperwork|package)\b"
             r"|\bwho\s+is\s+responsible\s+for\b.{0,80}\b(?:documents?|docs?|paperwork|package)\b", text,
         )),
-        "help": _sms_compound_service_request_flags(text)["scope"] or bool(re.search(
+        "help": _sms_is_short_sale_process_explanation_question(text) or _sms_compound_service_request_flags(text)["scope"] or bool(re.search(
             r"\b(?:how do you help|how can you help|what do you do|what exactly do you do|what do you handle|"
             r"how does (?:this|that|it) work|what does (?:this|that|the service|your service) look like|"
             r"what are you offering|what kind of help|what (?:are|is) your services?|explain (?:some )?more details?|"
