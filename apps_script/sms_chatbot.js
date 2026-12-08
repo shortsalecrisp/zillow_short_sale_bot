@@ -2890,6 +2890,13 @@ function withNewCallHandoff_(decision, text, receivedAt) {
   return decision;
 }
 
+function isShortSaleProcessExplanationQuestion_(text) {
+  const t = normalizeWhitespace_(String(text || "").toLowerCase());
+  return /\bhow\s+(?:(?:do|can|would|will)\s+)?you\s+(?:work|help|assist)\s+(?:with|on)\s+(?:(?:a|the|our|my|this|your)\s+)?short[- ]sales?\b/.test(t) ||
+    /\bhow\s+does\s+(?:(?:your|the|this|a)\s+)?short[- ]sale\s+(?:process|service)\s+work\b/.test(t) ||
+    /\b(?:explain|describe|walk me through)\s+(?:(?:your|the|this|a)\s+)?short[- ]sale\s+(?:process|service)\b/.test(t);
+}
+
 function buildPriorityQuestionDecisionV3_(text, rowObj, lastOutbound, receivedAt) {
   const t = normalizeWhitespace_(String(text || "").toLowerCase());
   if (!t) return null;
@@ -2960,7 +2967,7 @@ function buildPriorityQuestionDecisionV3_(text, rowObj, lastOutbound, receivedAt
     documents: /\bwho\s+(?:collects?|gathers?|gets?|organizes?|handles?)\b.{0,80}\b(?:documents?|docs?|paperwork|package)\b/.test(t) ||
       /\b(?:do|will|would|can|could)\s+you\s+(?:collect|gather|get|organize|handle)\b.{0,80}\b(?:documents?|docs?|paperwork|package)\b/.test(t) ||
       /\bwho\s+is\s+responsible\s+for\b.{0,80}\b(?:documents?|docs?|paperwork|package)\b/.test(t),
-    help: /\b(?:how do you help|how can you help|what do you do|what exactly do you do|what do you handle|what work would you take off|how does (?:this|that|it) work|what does (?:this|that|the service|your service) look like|what are you offering|what kind of help|what (?:are|is) your services?|explain (?:some )?more details?|more information about your services?|willing to (?:review|hear) what you (?:have to offer|do))\b/.test(t),
+    help: isShortSaleProcessExplanationQuestion_(t) || /\b(?:how do you help|how can you help|what do you do|what exactly do you do|what do you handle|what work would you take off|how does (?:this|that|it) work|what does (?:this|that|the service|your service) look like|what are you offering|what kind of help|what (?:are|is) your services?|explain (?:some )?more details?|more information about your services?|willing to (?:review|hear) what you (?:have to offer|do))\b/.test(t),
     local: isLocalQuestionSignal_(t),
     company: isCompanyIdentityQuestionSignal_(t),
     website: isWebsiteReviewsRequestSignal_(t),
