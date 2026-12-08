@@ -1486,9 +1486,25 @@ export function shouldTreatAsNotInterested(conversation: ElevenLabsConversation)
   );
 }
 
-export function shouldTreatAsWrongListingContact(conversation: ElevenLabsConversation): boolean {
+export function shouldTreatAsWrongListingContact(
+  conversation: ElevenLabsConversation, expected: { firstName?: string; lastName?: string } = {},
+): boolean {
   if (shouldTreatAsRecordingArtifact(conversation) || shouldTreatAsVoicemail(conversation)) return false;
   const messages = conversation.transcript ?? [];
+  // A bare name alone is ambiguous. Require both identity mismatch and Maya's
+  // explicit acknowledgment, with no later speech that could correct either.
+  const spoken = messages.filter(turn => hasMeaningfulSpokenContent(turn.message ?? ""));
+  const [pickup, acknowledgment] = spoken;
+  const name = pickup?.role === "user" && normalizeText(pickup.message ?? "")
+    .match(/^(?:(?:this is|i am|i'm) )?([a-z][a-z'-]+) ([a-z][a-z'-]+)[.!]?$/);
+  if (conversation.has_user_audio === true && spoken.length === 2 && name &&
+      expected.firstName && expected.lastName &&
+      !matchesReviewedFirstName(name[1], normalizeText(expected.firstName)) &&
+      !nameSoundsSimilar(name[2], expected.lastName) &&
+      ["agent", "assistant"].includes(acknowledgment?.role ?? "") &&
+      /^(?:sorry[,. ]+)?i (?:reached|have reached) the wrong contact\b/i.test(acknowledgment.message ?? "")) {
+    return true;
+  }
   for (let index = 0; index < messages.length; index += 1) {
     const item = messages[index];
     if ((item.role !== "assistant" && item.role !== "agent") ||
@@ -1705,7 +1721,7 @@ export function getAuthoritativeTerminalCallResult(
   // the recording (for example "stay on the line" or "try to connect you").
   if (shouldTreatAsRecordingArtifact(conversation)) return "agent_not_available";
   if (shouldTreatAsNotInterested(conversation)) return "answered_not_interested";
-  if (shouldTreatAsWrongListingContact(conversation)) return "wrong_contact";
+  if (shouldTreatAsWrongListingContact(conversation, expected)) return "wrong_contact";
   // A real affirmative answer to the needs question is stronger than a later
   // silence/no-response fallback. Let the contact-outcome path preserve it as
   // interested follow-up without inventing callback or transfer consent.
@@ -2129,7 +2145,15 @@ export function hasLiveHumanGatekeeperEvidence(
     const reverse = /^this is\b/.test(message);
     const responder = reverse ? introduction[1] : introduction[2];
     const organization = reverse ? introduction[2] : introduction[1];
-    if (!brokeragePrefix(organization) || !expected || nameSoundsSimilar(responder, expected)) return undefined;
+    // A named professional-office pickup may end at "Hello?" before Maya
+    // finishes the opener. Require live audio and exclude a later listing exchange.
+    const professionalOfficePickup = !reverse && conversation.has_user_audio === true &&
+      /\b(?:professionals|associates|consultants|partners)\s*$/.test(organization) &&
+      /\bthis is [a-z][a-z'-]*[.!]\s*hello\?$/.test(message) &&
+      !/\b(?:recorded|automated|virtual|voicemail|mailbox)\b/.test(organization) &&
+      !hasReciprocalListingConversation(transcript);
+    if ((!brokeragePrefix(organization) && !professionalOfficePickup) ||
+        !expected || nameSoundsSimilar(responder, expected)) return undefined;
     return { index, responder };
   }).find(Boolean);
 
@@ -2758,6 +2782,7 @@ async function processPostCallOutcomeForConversationUnlocked(
     buildVoicePerformanceLog({
       callbackConsent: getExplicitCallbackConsent(conversation) ?? null,
       callbackAppointmentTime: getCallbackAppointmentTimeForPerformance(conversation),
+      latestContactPreference: hasConfirmedInformationRequestAfterAbandonedTransfer(conversation) ? "email_only" : undefined,
       conversationId,
       metadata,
       conversation,

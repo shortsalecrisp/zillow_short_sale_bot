@@ -1,7 +1,8 @@
 export type TransferConsentTranscriptItem = {
   role?: string;
   message?: string | null;
-  tool_calls?: Array<{ tool_name?: string; name?: string }>;
+  tool_calls?: Array<{ tool_name?: string; name?: string; request_id?: string }>;
+  tool_results?: Array<{ tool_name?: string; request_id?: string; is_error?: boolean; result_value?: string }>;
 };
 
 function normalizeText(value: string): string {
@@ -94,6 +95,38 @@ function hasAmbiguousOrConflictingSignal(message: string): boolean {
 
 export function hasLiveTransferToolCall(transcript: TransferConsentTranscriptItem[]): boolean {
   return getLiveTransferToolIndex(transcript) !== -1;
+}
+
+/** Historical reporting only. This is never used to authorize a transfer. */
+export function getLiveTransferAvailabilityEvidence(transcript: TransferConsentTranscriptItem[]): {
+  initialConsent: boolean;
+  checkInterrupted: boolean;
+} {
+  const attemptedRequests = new Set<string>();
+  let initialConsent = hasClearLiveTransferConsent(transcript);
+  let checkInterrupted = false;
+  let previousSpeaker: TransferConsentTranscriptItem | undefined;
+  for (const turn of transcript) {
+    for (const call of turn.tool_calls ?? []) {
+      if ((call.tool_name ?? call.name) === "live_transfer_requested" && call.request_id) {
+        attemptedRequests.add(call.request_id);
+      }
+    }
+    checkInterrupted ||= (turn.tool_results ?? []).some(result =>
+      result.tool_name === "live_transfer_requested" &&
+      Boolean(result.request_id && attemptedRequests.has(result.request_id)) &&
+      result.is_error === true && result.result_value === "Tool execution was abandoned due to user input");
+    if (!turn.message || !/[a-z0-9]/i.test(turn.message)) continue;
+    const offer = previousSpeaker?.message ?? "";
+    if (turn.role === "user" && isAssistantRole(previousSpeaker?.role) &&
+        /(?:^|[.!?]\s+)would you like me to (?:see|check) if yoni\b[^.!?]{0,100}\b(?:join (?:this|the) call|speak with you) (?:right )?now\?$/i.test(offer.trim()) &&
+        !hasAmbiguousOrConflictingSignal(turn.message) &&
+        (isSimplePositiveReply(turn.message) || /^(?:sure[, ]+yes|yes[, ]+sure)[.!]?$/.test(normalizeText(turn.message)))) {
+      initialConsent = true;
+    }
+    previousSpeaker = turn;
+  }
+  return { initialConsent, checkInterrupted };
 }
 
 export function hasCallbackOrLaterSignal(

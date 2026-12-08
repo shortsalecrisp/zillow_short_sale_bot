@@ -22,6 +22,26 @@ process.env.ALERT_EMAIL_TO = "";
 
 const originalAdapter = axios.defaults.adapter;
 
+test("named professional office and acknowledged live identity mismatch are distinct from agent hangups", async () => {
+  const { getAuthoritativeTerminalCallResult } = await import("../src/lib/elevenLabsPostCall");
+  const expected = { firstName: "Alex", lastName: "Sample", fullName: "Alex Sample" };
+  const user = (message: string) => ({ role: "user", message });
+  const agent = (message: string) => ({ role: "agent", message });
+  const terminal = (transcript: Array<{ role: string; message: string }>, has_user_audio = true) =>
+    getAuthoritativeTerminalCallResult({ status: "done", has_user_audio, transcript }, 1, expected);
+  const office = user("Metro Professionals, this is Casey. Hello?");
+  const opener = agent("Hi, this is Maya with Crisp Short Sales.");
+  const wrong = agent("Sorry, I reached the wrong contact. Thanks for correcting...");
+  assert.equal(terminal([office, opener]), "gatekeeper_admin_early_exit");
+  assert.notEqual(terminal([office, opener], false), "gatekeeper_admin_early_exit");
+  assert.notEqual(terminal([user("Metro Professionals, this is Alex. Hello?"), opener]), "gatekeeper_admin_early_exit");
+  assert.notEqual(terminal([office, agent("Is this Alex?"), user("Yes."), opener]), "gatekeeper_admin_early_exit");
+  assert.equal(terminal([user("Alec Rutherford."), wrong]), "wrong_contact");
+  assert.notEqual(terminal([user("Alec Sampel."), wrong]), "wrong_contact");
+  assert.notEqual(terminal([user("Alec Rutherford."), wrong], false), "wrong_contact");
+  assert.notEqual(terminal([user("Alec Rutherford."), wrong, user("No, this is Alex Sample.")]), "wrong_contact");
+});
+
 test("final screening, mailbox, carrier, and reciprocal conversation evidence controls outcome and metrics", async () => {
   const { getAuthoritativeTerminalCallResult, getExplicitCallbackConsent, buildVoiceResponseStatus } =
     await import("../src/lib/elevenLabsPostCall");

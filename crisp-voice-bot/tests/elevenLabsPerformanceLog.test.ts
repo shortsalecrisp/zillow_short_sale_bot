@@ -9,6 +9,40 @@ process.env.TELNYX_CONNECTION_ID = "test";
 process.env.TELNYX_OUTBOUND_VOICE_PROFILE_ID = "test";
 process.env.TEST_DESTINATION_NUMBER = "+12175550101";
 
+test("final performance evidence keeps an interrupted availability check separate from email preference and completion", async () => {
+  const { buildVoicePerformanceLog } = await import("../src/lib/elevenLabsPerformanceLog");
+  const { hasClearLiveTransferConsent } = await import("../src/lib/elevenLabsTransferConsent");
+  const consent = [
+    { role: "user", message: "This is Alex." },
+    { role: "agent", message: "We collect documents. Would you like me to see if Yoni, our short-sale specialist, can join this call now?" },
+    { role: "user", message: "Sure, yes." },
+    { role: "agent", message: "Please hold while I connect you to Yoni." },
+    { role: "agent", tool_calls: [{ tool_name: "live_transfer_requested", request_id: "check-1" }] },
+    { role: "agent", tool_results: [{ tool_name: "live_transfer_requested", request_id: "check-1",
+      is_error: true, result_value: "Tool execution was abandoned due to user input" }] },
+    { role: "user", message: "Please email the agreement instead." },
+  ];
+  const conversationId = "conv_transfer_evidence";
+  const build = (transcript: typeof consent, receiptId = conversationId) => JSON.parse(buildVoicePerformanceLog({
+    conversationId, outcome: "Requested information by email - send not verified", summary: "", transcript: "",
+    metadata: { rowNumber: 123, fullName: "Alex Sample", callAttemptNumber: 1 },
+    conversation: { conversation_id: receiptId, status: "done", metadata: { call_duration_secs: 100 }, transcript },
+    latestContactPreference: "email_only",
+  }).split("\n").slice(1).join("\n")).handoffEvidence;
+  const recorded = build(consent);
+  assert.equal(recorded.initialLiveTransferConsent, true);
+  assert.equal(recorded.transferAvailabilityCheckInterrupted, true);
+  assert.equal(recorded.transferCompleted, false);
+  assert.equal(recorded.latestContactPreference, "email_only");
+  assert.equal(hasClearLiveTransferConsent(consent), false, "historical evidence must not change the operational predicate");
+  assert.equal(build(consent.map((turn, index) => index === 2 ? { ...turn, message: "Maybe later." } : turn)).initialLiveTransferConsent, false);
+  assert.equal(build(consent.map((turn, index) => index === 1 ? { ...turn, message: "Would a quick overview help?" } : turn)).initialLiveTransferConsent, false);
+  assert.equal(build(consent.map(turn => turn.tool_results ?
+    { ...turn, tool_results: turn.tool_results.map(result => ({ ...result, request_id: "other" })) } : turn)).transferAvailabilityCheckInterrupted, false);
+  assert.equal(build(consent, "conv_mismatched").initialLiveTransferConsent, null);
+  assert.equal(build(consent, "conv_mismatched").transferAvailabilityCheckInterrupted, null);
+});
+
 test("no-voicemail recording is automated evidence, while a later live agent still supersedes it", async () => {
   const { buildVoicePerformanceLog } = await import("../src/lib/elevenLabsPerformanceLog");
   const greeting = "Thank you for calling Jana. I'm not able to take your call. Please do not leave me a voicemail; send me a text. Have a great day.";

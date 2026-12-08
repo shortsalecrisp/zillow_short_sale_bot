@@ -2,6 +2,7 @@ import type { CallMetadata } from "../types";
 import { isOfficeCallRoutingGreeting, isOrganizationServiceGreeting, matchesReviewedFirstName } from "./elevenLabsContactIdentity";
 import { hasScreeningMailboxHandoff, hasTerminalCarrierUnavailable, hasTerminalGoogleCallAssistUnavailable, hasTerminalMailboxDeliveryFailure, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedRecordedMailboxGreeting, isRepeatedPhoneMenuFragment, isScreeningNameEcho } from "./elevenLabsRecordingState";
 import {
+  getLiveTransferAvailabilityEvidence,
   hasCallbackOrLaterSignal,
   hasClearLiveTransferConsent,
   isMisfiredLiveTransferRequest,
@@ -39,16 +40,20 @@ const CODEX_ANALYSIS_INSTRUCTIONS =
   "For contact-evidence-v2 blocks, use contactEvidence instead of provider call status or rawSignals.hasMeaningfulUserTranscript to count human contact. The legacy flags.liveAnswered now means apparent human speech, including separately labeled gatekeepers; targetAgentAnswered requires transcript identity/role evidence. Null means unknown, never zero. Greeting-only contact is apparent, not authenticated. Older blocks without contactEvidence require transcript reclassification; do not pool their inflated liveAnswered flag. Automated replies never count as agent engagement. Latency fields are transcript turn-start differences, not acoustic response gaps. " +
   "openingMeasurementRevision listing-opening-evidence-v1 recognizes the uniform listing question across script revisions. Earlier r15-r21 opening/reason flags used a stale policy list and require final-transcript remeasurement before funnel comparison; do not rewrite consent, identity, outcomes or cohort membership from these delivery flags. " +
   POLICY_STRATIFICATION_INSTRUCTIONS + " " +
+  "When available, handoffEvidence.initialLiveTransferConsent records historical consent to check availability, including checks interrupted by the caller. Read it separately from transferCompleted and latestContactPreference. " +
   "For handoff-evidence-v3 blocks, use handoffEvidence for requests, receipts and completion separately. callbackToolFired is an attempted tool action, not caller consent. callbackRequested requires actual caller consent; callbackRequestCaptured additionally requires requestCaptured true in a matching final receipt. callbackCompleted and positiveHandoffVerified remain unknown without owner completion evidence. Transfer completion requires clear live-now consent plus a successful transfer_to_number result in a matching final receipt; summary/outcome labels alone are insufficient. contactEvidence.reviewBucket separates target_live, human_gatekeeper, apparent_human, recorded_screener, voicemail, ivr and unknown. Exclude recorded_screener and human_gatekeeper from the per-arm true-live winner gate. " +
   "Compare voiceVariant on live answered calls separately from voicemail/no-answer within historical voice-test strata, and compare scheduledWindow by agent local time bucket without treating observational differences as causal lift. For the historical Eryn/Finch comparison, ignore any call before 2026-05-29T23:33:59Z or without call.voiceVariant. Exclude previous single-voice Emmy calls and any call.voiceVariant other than eryn or finch. Current calls under eryn-self-handler-ai-optout-20260925 should show Eryn/Maya only; if Finch appears after that policy, flag it as a production configuration issue instead of an experiment result. Also compare call.openerVariant as the post-intro continuation assignment within policy/provider and joint-arm strata: total calls, answered calls, hangupBeforeReason, hangupBeforeOpeningQuestion, reasonDelivered, openingQuestionDelivered, agentRespondedAfterReason, agentRespondedAfterOpeningQuestion, repeatedIdentityStatement, liveYoniNowOfferDelivered, agentRespondedAfterLiveYoniNowOffer, durationSecs, AI suspicion, callbacks, clear live-transfer consent, and completed transfers. Prioritize positiveOutcomeRate, earlyHangupRate, avgAgentToAssistantDelaySecs, durationSecs, aiSuspicion, audioConfusion, repeatedIdentityStatement, callback and transfer outcomes. For transfer rate, count flags.liveTransferRequested / flags.clearLiveTransferConsent only; flags.liveTransferToolFired means only the tool fired, not that the caller understood or requested transfer. Do not count a live_transfer_requested tool call alone as success, and treat flags.misfiredLiveTransferRequest as a negative/ambiguous outcome. For the Pro prove-it cohort, evaluate calls after 2026-09-03T14:20:21Z against the 1063-conversation ElevenLabs baseline with policy/provider strata kept separate, and trigger a decision review once 300-400 additional calls have accumulated. Count bot-labeled positives separately from transcript/playback-verified handoff-ready leads; continue only if the cohort produces at least 3 verified handoff-ready leads or 1 owner-confirmed serious file opportunity, otherwise recommend pausing or narrowing the test.";
 
 type TranscriptToolCall = {
   tool_name?: string;
   name?: string;
+  request_id?: string;
 };
 
 type TranscriptToolResult = {
   tool_name?: string;
+  request_id?: string;
+  is_error?: boolean;
   result_value?: string;
   result?: {
     status?: string;
@@ -108,6 +113,7 @@ type BuildVoicePerformanceLogInput = {
   callbackConsent?: { callbackTime: string } | null;
   callbackAppointmentTime?: string;
   terminalCallResult?: string | null;
+  latestContactPreference?: "email_only";
 };
 
 function truncate(value: string, maxLength: number): string {
@@ -447,7 +453,16 @@ export function buildVoicePerformanceLog(input: BuildVoicePerformanceLogInput): 
     input.terminalCallResult === "identity_mismatch_voicemail" ? "voicemail" :
     input.terminalCallResult === "gatekeeper_admin_early_exit" ? "human_gatekeeper" :
     input.terminalCallResult === "agent_not_available" ? classifiedContact.category === "ivr" ? "ivr" : "screening" : null;
-  const contact = terminalCategory ? {
+  const wrongContact = input.terminalCallResult === "wrong_contact" && input.conversation.has_user_audio === true;
+  const contact = wrongContact ? {
+    ...classifiedContact,
+    humanAnswered: true,
+    targetAgentAnswered: false,
+    category: "apparent_human" as const,
+    gatekeeper: false,
+    humanIndexes: new Set(transcript.flatMap((turn, index) =>
+      turn.role === "user" && hasMeaningfulSpokenContent(turn.message ?? "") ? [index] : [])),
+  } : terminalCategory ? {
     ...classifiedContact,
     humanAnswered: terminalCategory === "human_gatekeeper",
     targetAgentAnswered: false,
@@ -530,6 +545,9 @@ export function buildVoicePerformanceLog(input: BuildVoicePerformanceLogInput): 
   const aiSuspicion = /\b(?:ai|chatbot|robot|actual human|real person|human being)\b/i.test(agentText);
   const finalReceiptMatched = input.conversation.conversation_id === input.conversationId &&
     ["done", "failed"].includes(input.conversation.status ?? "");
+  const transferAvailability = finalReceiptMatched && input.conversation.status === "done" &&
+    typeof durationSecs === "number" && durationSecs > 0
+    ? getLiveTransferAvailabilityEvidence(humanTranscript) : null;
   // A caller's explicit appointment plus a matching successful tool receipt
   // proves capture. A tool invocation alone cannot stand in for consent.
   const appointmentTime = input.callbackAppointmentTime;
@@ -690,7 +708,10 @@ export function buildVoicePerformanceLog(input: BuildVoicePerformanceLogInput): 
       callbackCompleted: null,
       clearLiveTransferConsent,
       transferToolFired: liveTransferToolFired,
+      initialLiveTransferConsent: contact.humanAnswered === true ? transferAvailability?.initialConsent ?? null : null,
+      transferAvailabilityCheckInterrupted: transferAvailability?.checkInterrupted ?? null,
       transferCompleted,
+      latestContactPreference: transferAvailability ? input.latestContactPreference ?? null : null,
       positiveHandoffVerified: null,
       interpretation: "A request receipt is not a completed callback. A successful provider transfer result with consent is technical completion, not owner-confirmed business success. Missing owner completion evidence remains unknown.",
     },
