@@ -1067,6 +1067,48 @@ export type VoiceContactResult =
   | "already_working_with_negotiator"
   | "answered_not_interested";
 
+export function hasConfirmedInformationRequestAfterAbandonedTransfer(conversation: ElevenLabsConversation): boolean {
+  if (conversation.status !== "done" || !(Number(conversation.metadata?.call_duration_secs) > 0)) return false;
+  const turns = conversation.transcript ?? [];
+  const abandoned = turns.findIndex(turn => turn.tool_results?.some(result =>
+    result.tool_name === "live_transfer_requested" && result.is_error === true &&
+    result.result_value === "Tool execution was abandoned due to user input"));
+  if (abandoned < 0) return false;
+
+  const laterTurns = turns.slice(abandoned + 1);
+  const callIndex = laterTurns.findIndex(turn => turn.tool_calls?.some(call =>
+    call.tool_name === "information_requested" && typeof call.request_id === "string" && call.request_id));
+  if (callIndex < 0) return false;
+
+  const priorSpeech = laterTurns.slice(0, callIndex).filter(turn => hasMeaningfulSpokenContent(turn.message ?? ""));
+  const [request, recap, answer] = priorSpeech.slice(-3);
+  const liveMessages = new Set(liveContactMessages(conversation));
+  if (request?.role !== "user" || !request.message || !liveMessages.has(request.message) ||
+      !/\b(?:please |can you |could you |would you )(?:send|email)\b.{0,120}\b(?:email|information|details|packet|agreement)\b/i.test(request.message) ||
+      !["assistant", "agent"].includes(recap?.role ?? "") ||
+      !/\bbest email\b.*\?\s*$/i.test(recap?.message ?? "") ||
+      answer?.role !== "user" || !isSimplePositiveResponse(answer.message ?? "")) return false;
+
+  const call = laterTurns[callIndex].tool_calls?.find(tool => tool.tool_name === "information_requested");
+  const email = String(readToolCallParameters(call ?? {}).email ?? "").trim().toLowerCase();
+  const spoken = normalizeText(recap?.message ?? "").replace(/\s+at\s+/g, "@").replace(/\s+dot\s+/g, ".");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+      !spoken.split(/[\s,;?!]+/).includes(email)) return false;
+
+  if (laterTurns.slice(callIndex + 1).some(turn => turn.role === "user" && turn.message &&
+      /\b(?:cancel|never mind|no longer|wrong email|different email|(?:don't|do not) (?:email|send|contact))\b/i.test(normalizeText(turn.message)))) return false;
+  return laterTurns.slice(callIndex).some(turn => turn.tool_results?.some(result => {
+    if (result.tool_name !== "information_requested" || !call?.request_id || result.request_id !== call.request_id ||
+        result.is_error !== false || result.is_blocked !== false || typeof result.result_value !== "string") return false;
+    try {
+      const receipt = JSON.parse(result.result_value);
+      return receipt?.ok === true && receipt.requestCaptured === true && receipt.email?.toLowerCase() === email;
+    } catch {
+      return false;
+    }
+  }));
+}
+
 export function getVoiceContactRequestResult(conversation: ElevenLabsConversation): VoiceContactResult | undefined {
   if (shouldTreatAsDoNotCall(conversation) || shouldTreatAsScreeningAssistedDoNotCall(conversation)) {
     return "do_not_call";
@@ -1082,7 +1124,11 @@ export function getVoiceContactRequestResult(conversation: ElevenLabsConversatio
   }
 
   const transferReview = getUnconsentedTransferReviewResult(conversation);
-  if (transferReview) return transferReview;
+  if (transferReview) {
+    // A later confirmed email-only request is stronger than an interrupted
+    // transfer review. The ordinary information pipeline keeps its own approval.
+    return hasConfirmedInformationRequestAfterAbandonedTransfer(conversation) ? undefined : transferReview;
+  }
 
   const summary = conversation.analysis?.transcript_summary ?? "";
   if (

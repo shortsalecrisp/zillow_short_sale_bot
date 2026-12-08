@@ -1405,6 +1405,47 @@ test("newspaper switchboard followed by a classifieds mailbox is not listing-age
     "identity_mismatch_voicemail");
 });
 
+test("a later confirmed information request supersedes an interrupted transfer, but never converts it", async () => {
+  const { hasConfirmedInformationRequestAfterAbandonedTransfer, getVoiceContactRequestResult, hasSuccessfulTransfer } =
+    await import("../src/lib/elevenLabsPostCall");
+  const email = "agent@example.com";
+  const conversation = {
+    status: "done", metadata: { call_duration_secs: 120 },
+    transcript: [
+      { role: "agent", message: "Would you like me to see if Yoni, our short-sale specialist, can join this call now?" },
+      { role: "user", message: "Sure, yes." },
+      { role: "agent", message: "Please hold while I connect you to Yoni." },
+      { role: "agent", tool_calls: [{ tool_name: "live_transfer_requested" }] },
+      { role: "agent", tool_results: [{ tool_name: "live_transfer_requested", is_error: true,
+        result_value: "Tool execution was abandoned due to user input" }] },
+      { role: "user", message: "What does the service cost?" },
+      { role: "agent", message: "The fee is paid by the buyer at closing." },
+      { role: "user", message: "Can you send me an email with your packet agreement?" },
+      { role: "agent", message: "Of course. Is agent at example dot com the best email for the information?" },
+      { role: "user", message: "Yes." },
+      { role: "agent", tool_calls: [{ tool_name: "information_requested", request_id: "req1", parameters: { email } }] },
+      { role: "agent", tool_results: [{ tool_name: "information_requested", request_id: "req1", is_error: false, is_blocked: false,
+        result_value: JSON.stringify({ ok: true, requestCaptured: true, email, emailSent: false }) }] },
+    ],
+  };
+  assert.equal(hasConfirmedInformationRequestAfterAbandonedTransfer(conversation), true);
+  assert.equal(getVoiceContactRequestResult(conversation), undefined);
+  assert.equal(hasSuccessfulTransfer(conversation), false);
+  for (const modify of [
+    (a: typeof conversation) => { a.transcript[9].message = "No."; },
+    (a: typeof conversation) => { a.transcript[8].message = "Is a different person's email the best email?"; },
+    (a: typeof conversation) => { a.transcript[11].tool_results![0].request_id = "other"; },
+    (a: typeof conversation) => { a.transcript.push({ role: "user", message: "Please do not send anything." }); },
+  ]) {
+    const changed = structuredClone(conversation); modify(changed);
+    assert.equal(hasConfirmedInformationRequestAfterAbandonedTransfer(changed), false);
+    assert.ok(getVoiceContactRequestResult(changed));
+  }
+  const optedOut = structuredClone(conversation);
+  optedOut.transcript.push({ role: "user", message: "Please take me off your call list." });
+  assert.equal(getVoiceContactRequestResult(optedOut), "do_not_call");
+});
+
 test("reviewed target-name variants do not become identity-mismatch voicemail", async () => {
   const { shouldTreatAsIdentityMismatchVoicemail } = await import("../src/lib/elevenLabsPostCall");
   const monty = {
