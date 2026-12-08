@@ -19,6 +19,23 @@ Admission still requires both provider branch/version pins, exact allocation, th
 workflow hashes, protected platform and cross-arm parity, separate shared audio verification,
 and a genuine matching final call receipt. Admit r35 receipts into the r35 production cohort only.
 
+## December 7: R35 readback and receipt safeguards
+
+Both exact R35 versions reproduce the original three digests with these additional GET-only
+defaults removed from the verifier's clones:
+
+- The same exact procedures object with one extra own `speak_on_start: false`.
+- `conversation_config.conversation.persistent_sessions` with exactly
+  `enabled: false` and `resume_window_seconds: 10800`.
+- Own null `label` on the nine explicitly listed existing workflow nodes in the R35 verifier.
+- Own null `launcher_accent`, `launcher_accent_hover`, `launcher_accent_active`, and
+  `launcher_accent_primary` at `platform_settings.widget.styles`.
+
+No provider version, workflow, allocation, schedule, or phase boundary changes. The backend
+keeps an accepted zero-second disconnect with an empty transcript as an audited attempt requiring
+review, never a genuine conversation or authorization to redial. An unrelated recorded newspaper
+switchboard followed by its classifieds mailbox is an identity mismatch, not listing-agent voicemail.
+
 ## December 4: Mailbox Recording-Ready Repair R35
 
 The paired workflow release keeps the first-attempt ten-second settling timer for an ordinary

@@ -287,15 +287,41 @@ export function validateV4Production(agents, allocation, expected = R35_PRODUCTI
     productionStartedAt: '2026-11-25T17:40:58.963Z', comparisonEndedAt: '2026-11-25T17:40:58.101Z' };
 }
 
-// December 5 owner approval: these exact provider readback defaults apply
-// only to r35 verification. They leave the original release pins intact.
-function normalizeR35PromptDefaults(body) {
+const r35NullWorkflowNodeLabels = [
+  'start_node', 'transfer_check', 'phone_transfer', 'unrelated_recording_exit',
+  'terminal_guard_record_contact', 'terminal_guard_reset', 'terminal_guard_validate',
+  'terminal_guard_end', 'recorded_no_voicemail_exit',
+];
+const r35NullAccentStyles = [
+  'launcher_accent', 'launcher_accent_hover', 'launcher_accent_active', 'launcher_accent_primary',
+];
+
+// GET-response reconciliation only. These shapes reproduce the original r35
+// body, workflow and protected platform digests without changing provider data.
+function normalizeR35BodyDefaults(body) {
   const prompt = body.conversation_config.agent.prompt;
   const procedures = prompt.procedures;
-  if (Object.hasOwn(prompt, 'procedures') && isObject(procedures) && Object.keys(procedures).length === 2 &&
+  if (Object.hasOwn(prompt, 'procedures') && isObject(procedures) &&
       Object.hasOwn(procedures, 'max_active_procedures') && procedures.max_active_procedures === 5 &&
-      Object.hasOwn(procedures, 'loading_rules') && procedures.loading_rules === null) {
+      Object.hasOwn(procedures, 'loading_rules') && procedures.loading_rules === null &&
+      (Object.keys(procedures).length === 2 ||
+        (Object.keys(procedures).length === 3 && Object.hasOwn(procedures, 'speak_on_start') && procedures.speak_on_start === false))) {
     delete prompt.procedures;
+  }
+  const config = body.conversation_config;
+  const conversation = Object.hasOwn(config, 'conversation') ? config.conversation : undefined;
+  const sessions = isObject(conversation) && Object.hasOwn(conversation, 'persistent_sessions') ? conversation.persistent_sessions : undefined;
+  if (isObject(sessions) && Object.keys(sessions).length === 2 &&
+      Object.hasOwn(sessions, 'enabled') && sessions.enabled === false &&
+      Object.hasOwn(sessions, 'resume_window_seconds') && sessions.resume_window_seconds === 10800) {
+    delete conversation.persistent_sessions;
+  }
+  const nodes = isObject(body.workflow) && Object.hasOwn(body.workflow, 'nodes') ? body.workflow.nodes : undefined;
+  if (isObject(nodes)) {
+    for (const key of r35NullWorkflowNodeLabels) {
+      const node = Object.hasOwn(nodes, key) ? nodes[key] : undefined;
+      if (isObject(node) && Object.hasOwn(node, 'label') && node.label === null) delete node.label;
+    }
   }
 }
 
@@ -304,6 +330,12 @@ function normalizeR35PlatformDefaults(settings) {
   const widget = Object.hasOwn(settings, 'widget') ? settings.widget : undefined;
   if (isObject(widget) && Object.hasOwn(widget, 'start_collapsed') && widget.start_collapsed === 'never') {
     delete widget.start_collapsed;
+  }
+  const styles = isObject(widget) && Object.hasOwn(widget, 'styles') ? widget.styles : undefined;
+  if (isObject(styles)) {
+    for (const key of r35NullAccentStyles) {
+      if (Object.hasOwn(styles, key) && styles[key] === null) delete styles[key];
+    }
   }
   const workspace = Object.hasOwn(settings, 'workspace_overrides') ? settings.workspace_overrides : undefined;
   const webhooks = isObject(workspace) && Object.hasOwn(workspace, 'webhooks') ? workspace.webhooks : undefined;
@@ -332,7 +364,7 @@ function validatePinnedAllocation(agents, allocation, expected, percentages) {
       && branch.current_live_percentage === percentages[index]),
       `${arm.name}: exact ${percentages.join('/')} live traffic required`);
     const body = comparisonBody(agent);
-    if (isR35Production) normalizeR35PromptDefaults(body);
+    if (isR35Production) normalizeR35BodyDefaults(body);
     bodies.push(body);
     assert.equal(digest(body), expected.sharedHash, `${arm.name}: shared configuration digest mismatch`);
     assert.equal(digest(body.workflow), expected.workflowHash, `${arm.name}: workflow digest mismatch`);

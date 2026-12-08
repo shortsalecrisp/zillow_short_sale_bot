@@ -39,30 +39,47 @@ function newShape(agent) {
 const expected = { ...R8_COMPARISON, sharedHash: digest(comparisonBody(fixture())), workflowHash: digest(fixture().workflow) };
 const allocation = () => ({ meta: { total: 2 }, results: R8_COMPARISON.arms.map(arm => ({ id: arm.branchId, is_archived: false, current_live_percentage: 50 })) });
 
-test('r35 verification reconciles only the three approved provider readback shapes', () => {
+test('r35 verification reconciles only the exact provider readback shapes', () => {
   const baseline = [fixture(), fixture(1)];
   for (const [i, agent] of baseline.entries()) {
     agent.version_id = validator.R35_PRODUCTION.arms[i].versionId;
-    agent.platform_settings = { widget: { keep: 1 }, workspace_overrides: { webhooks: { send_audio: false } } };
+    agent.platform_settings = { widget: { keep: 1, styles: { keep: 2 } }, workspace_overrides: { webhooks: { send_audio: false } } };
+    agent.conversation_config.conversation = { keep: true };
+    agent.workflow.nodes = { start_node: { type: 'start' }, another_node: { type: 'end' } };
   }
   const pinned = { ...validator.R35_PRODUCTION, sharedHash: digest(comparisonBody(baseline[0])),
     workflowHash: digest(baseline[0].workflow), protectedPlatformHash: digest(baseline[0].platform_settings) };
   const split = allocation();
   split.results.forEach((branch, i) => { branch.current_live_percentage = i * 100; });
   const getFresh = () => structuredClone(baseline).map(agent => {
-    agent.conversation_config.agent.prompt.procedures = { max_active_procedures: 5, loading_rules: null };
+    agent.conversation_config.agent.prompt.procedures = { max_active_procedures: 5, loading_rules: null, speak_on_start: false };
+    agent.conversation_config.conversation.persistent_sessions = { enabled: false, resume_window_seconds: 10800 };
+    agent.workflow.nodes.start_node.label = null;
     agent.platform_settings.widget.start_collapsed = 'never';
+    agent.platform_settings.widget.styles.launcher_accent = null;
     agent.platform_settings.workspace_overrides.webhooks.include_envelope = true;
     return agent;
   });
   const fresh = getFresh(), snapshot = structuredClone(fresh);
   assert.equal(validator.validateV4Production(fresh, split, pinned).ok, true);
+  const priorShape = getFresh();
+  priorShape.forEach(a => { delete a.conversation_config.agent.prompt.procedures.speak_on_start; });
+  assert.equal(validator.validateV4Production(priorShape, split, pinned).ok, true);
   assert.deepEqual(fresh, snapshot);
   assert.throws(() => validator.validateV4Production(fresh, split, { ...pinned, cohort: 'other' }), /configuration digest/);
   for (const change of [
     a => { a.conversation_config.agent.prompt.procedures.max_active_procedures = 6; },
     a => { a.conversation_config.agent.prompt.procedures.loading_rules = []; },
     a => { a.conversation_config.agent.prompt.procedures.extra = null; },
+    a => { a.conversation_config.agent.prompt.procedures.speak_on_start = true; },
+    a => { a.conversation_config.conversation.persistent_sessions.enabled = true; },
+    a => { a.conversation_config.conversation.persistent_sessions.resume_window_seconds = '10800'; },
+    a => { a.conversation_config.conversation.persistent_sessions.extra = null; },
+    a => { a.workflow.nodes.start_node.label = ''; },
+    a => { a.workflow.nodes.another_node.label = null; },
+    a => { a.workflow.nodes.start_node.nested = { label: null }; },
+    a => { a.platform_settings.widget.styles.launcher_accent = false; },
+    a => { a.platform_settings.widget.styles.launcher_accent_border = null; },
     a => { a.platform_settings.widget.start_collapsed = 'always'; },
     a => { a.platform_settings.widget.extra = { start_collapsed: 'never' }; },
     a => { a.platform_settings.workspace_overrides.webhooks.include_envelope = false; },
