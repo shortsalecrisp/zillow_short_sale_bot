@@ -232,6 +232,11 @@ export const config = {
     applicationId: readOptionalEnv("RETURN_CALLS_APPLICATION_ID"),
     signingSecret: readOptionalEnv("RETURN_CALLS_SIGNING_SECRET"),
   },
+  screenedLiveHandoff: {
+    enabled: readBoolean("SCREENED_LIVE_HANDOFF_ENABLED", false),
+    applicationId: readOptionalEnv("SCREENED_LIVE_HANDOFF_APPLICATION_ID"),
+    sipHost: readOptionalEnv("SCREENED_LIVE_HANDOFF_SIP_HOST"),
+  },
   testDestinationNumber: readEnv("TEST_DESTINATION_NUMBER"),
 };
 

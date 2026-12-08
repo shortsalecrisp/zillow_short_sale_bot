@@ -23,6 +23,7 @@ import sheetUpdateRouter from "./routes/sheetUpdate";
 import telnyxWebhookRouter from "./routes/telnyxWebhook";
 import voiceQueueRouter from "./routes/voiceQueue";
 import returnCallsRouter, { returnCallsReady } from "./routes/returnCalls";
+import screenedLiveHandoffRouter, { getScreenedLiveHandoffStatus } from "./routes/screenedLiveHandoff";
 import callbackAlertsRouter from "./routes/callbackAlerts";
 import { OWNER_CALL_BLACKOUT_DATES } from "./lib/ownerContactCalendar";
 import { getVoiceCallbackAlertStatus, startVoiceCallbackAlertWorker } from "./lib/voiceCallbackAlerts";
@@ -30,6 +31,7 @@ import { getVoiceCallbackAlertStatus, startVoiceCallbackAlertWorker } from "./li
 const app = express();
 
 app.use("/return-calls", returnCallsRouter);
+app.use("/live-handoffs", screenedLiveHandoffRouter);
 app.use(express.json({ limit: "1mb" }));
 
 app.get("/health", (_req: Request, res: Response) => {
@@ -61,6 +63,7 @@ app.get("/experiment-status", (_req: Request, res: Response) => {
       unansweredFallback: "dedicated_voicemail",
       recordOfficeConversation: false,
     },
+    screenedLiveHandoff: getScreenedLiveHandoffStatus(),
     coldOutreachSchedule: {
       version: "listing-local-reach-v1",
       timeBasis: "listing_city_state",
