@@ -1,6 +1,6 @@
 import type { CallMetadata } from "../types";
 import { isOfficeCallRoutingGreeting, isOrganizationServiceGreeting, matchesReviewedFirstName } from "./elevenLabsContactIdentity";
-import { hasScreeningMailboxHandoff, hasTerminalCarrierUnavailable, hasTerminalGoogleCallAssistUnavailable, hasTerminalMailboxDeliveryFailure, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedRecordedMailboxGreeting, isRepeatedPhoneMenuFragment, isScreeningNameEcho } from "./elevenLabsRecordingState";
+import { hasScreeningMailboxHandoff, hasTerminalCarrierUnavailable, hasTerminalGoogleCallAssistUnavailable, hasTerminalRecordedMailbox, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedRecordedMailboxGreeting, isRepeatedPhoneMenuFragment, isScreeningNameEcho } from "./elevenLabsRecordingState";
 import {
   getLiveTransferAvailabilityEvidence,
   hasCallbackOrLaterSignal,
@@ -176,7 +176,7 @@ function classifyContact(transcript: PerformanceTranscriptItem[], fullName: stri
   let lastAssistantMessage = "";
   let hasSpokenUserContent = false;
 
-  const terminalAutomation = hasTerminalVoicemailManagementMenu(transcript) || hasTerminalMailboxDeliveryFailure(transcript) ||
+  const terminalAutomation = hasTerminalRecordedMailbox(transcript) ||
     hasScreeningMailboxHandoff(transcript) ? "voicemail" : hasTerminalCarrierUnavailable(transcript) ? "ivr" :
     hasTerminalGoogleCallAssistUnavailable(transcript) || isAutomatedMessageTakerConversation(transcript) ? "screening" : null;
   if (terminalAutomation) {

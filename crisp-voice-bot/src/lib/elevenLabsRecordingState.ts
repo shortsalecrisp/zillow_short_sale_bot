@@ -212,6 +212,19 @@ export function hasTerminalMailboxDeliveryFailure(transcript: readonly { role?: 
     /^nothing has been recorded[.! ]*(?:$|record your message after the tone\b)/.test(text);
 }
 
+export function hasTerminalRecordedMailbox(transcript: readonly RecordingStateTranscriptItem[]): boolean {
+  if (hasTerminalMailboxDeliveryFailure(transcript) || hasTerminalVoicemailManagementMenu([...transcript])) return true;
+  const caller = transcript.filter(turn => turn.role === "user" && /[\p{L}\p{N}]/u.test(turn.message ?? "") &&
+    !isRecordingTimerEvent(turn.message ?? "")).map(turn => normalizeText(turn.message ?? ""));
+  const officeInvitation = /^(?:please )?leave (?:a |your )?(?:brief but detailed |brief |detailed )?message[, .]+(?:and )?(?:someone|we) will return your call as soon as possible[.! ]+(?:thank you|thanks)[,. ]+(?:and )?have a (?:good|great|nice) day[.! ]*$/;
+  const carrierPrompt = /^(?:(?:i couldn't hear you[.! ]+please try again|nothing has been recorded)[.! ]+)?(?:at the (?:tone|beep),? please record your message|record your message after the (?:tone|beep))[.! ]+(?:when you(?:'ve| have) finished recording[, ]+simply hang up or press (?:#|pound) for further options|simply hang up when done,? or for delivery options,? press the pound sign)[.! ]*$/;
+  const carrierFarewell = /^(?:sorry you(?:'re| are) having trouble[.! ]+please try again later[.! ]+goodbye|thank you for calling[.! ]+good(?:bye)?)[.! ]*$/;
+  const firstOffer = caller.findIndex(text => carrierPrompt.test(text) || officeInvitation.test(text));
+  // A later substantive turn can be a live pickup. Only the carrier's own
+  // repeat prompts and canned farewell may follow this terminal evidence.
+  return firstOffer >= 0 && caller.slice(firstOffer + 1).every(text => carrierPrompt.test(text) || carrierFarewell.test(text));
+}
+
 // A clipped screening instruction is automation evidence, not evidence that
 // its greeting finished or that a live person hung up.
 export function isClippedScreeningInstruction(message: string): boolean {
@@ -286,7 +299,7 @@ export function isRecordingOrScreeningArtifact(
   transcript: RecordingStateTranscriptItem[],
   summary = "",
 ): boolean {
-  if (hasTerminalVoicemailManagementMenu(transcript)) return true;
+  if (hasTerminalRecordedMailbox(transcript)) return true;
   if (hasTerminalScreeningMailbox(transcript)) return true;
   if (isAutomatedMessageTakerConversation(transcript)) return true;
   const messages = transcript

@@ -19,7 +19,7 @@ import { buildVoicePerformanceLog } from "./elevenLabsPerformanceLog";
 import { isExplicitServiceRefusalText } from "./elevenLabsServiceRefusal";
 import { hasClearLiveTransferConsent, isMisfiredLiveTransferRequest } from "./elevenLabsTransferConsent";
 import { looksLikeCallEndingRequest, looksLikeDoNotCall } from "./elevenLabsDoNotCall";
-import { hasReciprocalListingConversation, hasScreeningMailboxHandoff, hasTerminalCarrierUnavailable, hasTerminalGoogleCallAssistUnavailable, hasTerminalMailboxDeliveryFailure, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isCompletedRecordedMailboxGreeting, isRecordingOrScreeningArtifact, isRecordingTimerEvent, isScreeningNameEcho } from "./elevenLabsRecordingState";
+import { hasReciprocalListingConversation, hasScreeningMailboxHandoff, hasTerminalCarrierUnavailable, hasTerminalGoogleCallAssistUnavailable, hasTerminalMailboxDeliveryFailure, hasTerminalRecordedMailbox, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isCompletedRecordedMailboxGreeting, isRecordingOrScreeningArtifact, isRecordingTimerEvent, isScreeningNameEcho } from "./elevenLabsRecordingState";
 import { requestInfoEmailApproval } from "./requestInfoEmailApproval";
 import { postSheetUpdate, requestVoiceQueueRefill } from "./sheetUpdateClient";
 import { updateVoiceLeadRow } from "./updateVoiceLeadRow";
@@ -1375,6 +1375,18 @@ export function shouldTreatAsNotInterested(conversation: ElevenLabsConversation)
 
   const text = normalizeText(`${conversation.analysis?.transcript_summary ?? ""} ${transcriptText(conversation)}`);
   const liveMessages = new Set(liveContactMessages(conversation));
+  const declineTurns = messages.filter(turn => hasMeaningfulSpokenContent(turn.message ?? ""));
+  const decline = declineTurns.filter(turn => turn.role === "user" &&
+    !/^(?:(?:oh|ok(?:ay)?|thank you|thanks|goodbye|bye)[.!?, ]*)+$/.test(normalizeText(turn.message ?? ""))).at(-1);
+  const offer = decline && declineTurns[declineTurns.indexOf(decline) - 1];
+  const offerText = normalizeText(offer?.message ?? "");
+  const contextualClosingRefusal = decline?.message && liveMessages.has(decline.message) &&
+    (offer?.role === "assistant" || offer?.role === "agent") && !decline.message.includes("?") && (
+      (/\bwe help with short[- ]sale lender paperwork\b.{0,140}\bis\b.{1,120}\byour listing\?$/.test(offerText) &&
+        /^(?:(?:i|we) )?(?:do not|don't) need (?:the |any |your )?help(?:[,.! ]+(?:thank you|thanks))?[.! ]*$/.test(normalizeText(decline.message))) ||
+      (/\bwould help with lender paperwork or calls be useful for this listing\?$/.test(offerText) &&
+        /^i (?:do not|don't) think so(?:[,.! ]+(?:thank you|thanks))?[.! ]*$/.test(normalizeText(decline.message)))
+    );
   const serviceWasOffered = messages.some(item => ["agent", "assistant"].includes(item.role ?? "") &&
     /\bwould help with lender paperwork or calls be useful\b/i.test(item.message ?? ""));
   const lastSubstantiveCallerTurn = liveContactMessages(conversation).map(normalizeText).filter(message =>
@@ -1467,6 +1479,7 @@ export function shouldTreatAsNotInterested(conversation: ElevenLabsConversation)
     confirmedListingDecline ||
     directServiceRefusal ||
     terminalServiceRefusal ||
+    Boolean(contextualClosingRefusal) ||
     directPoliteRefusal ||
     declinedServiceAfterIdentityClarification(conversation) ||
     contextualServiceDecline ||
@@ -1527,8 +1540,7 @@ export function shouldTreatAsWrongListingContact(
 }
 
 export function shouldTreatAsVoicemail(conversation: ElevenLabsConversation): boolean {
-  if (hasTerminalMailboxDeliveryFailure(conversation.transcript ?? [])) return true;
-  if (hasTerminalVoicemailManagementMenu(conversation.transcript ?? [])) return true;
+  if (hasTerminalRecordedMailbox(conversation.transcript ?? [])) return true;
   if (userMessages(conversation).some(isCompletedRecordedMailboxGreeting)) {
     // A later genuine human supersedes the recording, but never erase an actual delivered message.
     if (!isRecordingOrScreeningArtifact(conversation.transcript ?? []) && !usedVoicemailDetectionTool(conversation)) return false;
@@ -1682,11 +1694,9 @@ export function getAuthoritativeTerminalCallResult(
       hasDeliveredVoicemailMessage(conversation) ? "voicemail_left" : "voicemail_reached";
   }
 
-  if (hasTerminalVoicemailManagementMenu(conversation.transcript ?? [])) {
-    // A voicemail-management phone tree can finish with a generic system
-    // error instead of a voicemail detector receipt. It is still terminal
-    // automation, never evidence that a human target answered and hung up.
-    return getVoicemailOrNoAnswerCallResult(conversation, callAttemptNumber) ?? "agent_not_available";
+  if (hasTerminalRecordedMailbox(transcript)) {
+    return callAttemptNumber > 1 ? "voicemail_reached_final_attempt" :
+      hasDeliveredVoicemailMessage(conversation) ? "voicemail_left" : "voicemail_reached";
   }
   if (hasTerminalGoogleCallAssistUnavailable(conversation.transcript ?? [])) return "agent_not_available";
 

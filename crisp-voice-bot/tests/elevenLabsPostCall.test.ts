@@ -111,6 +111,53 @@ test("final screening, mailbox, carrier, and reciprocal conversation evidence co
   }
 });
 
+test("carrier record prompts and clipped office greetings share a terminal voicemail decision with metrics", async () => {
+  const { getAuthoritativeTerminalCallResult } = await import("../src/lib/elevenLabsPostCall");
+  const { buildVoicePerformanceLog } = await import("../src/lib/elevenLabsPerformanceLog");
+  const cases = [
+    ["The person you've dialed can't take your call now.",
+      "At the tone, please record your message. When you've finished recording, simply hang up or press # for further options.",
+      "I couldn't hear you. Please try again. At the tone, please record your message. When you've finished recording, simply hang up or press pound for further options.",
+      "Sorry you're having trouble. Please try again later. Goodbye."],
+    ["Please leave your message for 904-555-0100.",
+      "Nothing has been recorded. Record your message after the tone. Simply hang up when done, or for delivery options, press the pound sign.",
+      "Thank you for calling. Good"],
+    ["Please leave a brief but detailed message, and someone will return your call as soon as possible. Thank you, and have a great day."],
+  ];
+  for (const turns of cases) {
+    const transcript = turns.map(message => ({ role: "user", message }));
+    const conversation = { status: "done", has_user_audio: true, transcript };
+    assert.equal(getAuthoritativeTerminalCallResult(conversation, 1), "voicemail_reached");
+    assert.equal(getAuthoritativeTerminalCallResult(conversation, 2), "voicemail_reached_final_attempt");
+    const metrics = JSON.parse(buildVoicePerformanceLog({
+      conversation, conversationId: "conv_synthetic", outcome: "", summary: "", transcript: "",
+      metadata: { rowNumber: 123, fullName: "Alex Sample", callAttemptNumber: 2 },
+    }).split("\n").slice(1).join("\n"));
+    assert.equal(metrics.contactEvidence.reviewBucket, "voicemail");
+    const resumed = { ...conversation, transcript: [...transcript, { role: "user", message: "Hello, this is Alex. How can I help you?" }] };
+    assert.doesNotMatch(getAuthoritativeTerminalCallResult(resumed, 2) ?? "", /^voicemail_/);
+  }
+});
+
+test("brief refusals close a specific lender-help offer without consuming later requests", async () => {
+  const { getAuthoritativeTerminalCallResult } = await import("../src/lib/elevenLabsPostCall");
+  const user = (message: string) => ({ role: "user", message });
+  const agent = (message: string) => ({ role: "agent", message });
+  const screen = [user("If you record your name and reason for calling, I'll see if this person is available."),
+    agent("Maya with Crisp Short Sales."), user("Thanks, Maya. Please stay on the line."), user("Good morning. This is Alex.")];
+  const listing = agent("Hi, this is Maya with Crisp Short Sales. We help with short-sale lender paperwork. Is 123 Main Street your listing?");
+  const help = agent("Would help with lender paperwork or calls be useful for this listing?");
+  const terminal = (transcript: typeof screen) => getAuthoritativeTerminalCallResult({ status: "done", transcript }, 2, { firstName: "Alex" });
+  assert.equal(terminal([...screen, listing, user("Don't need the help. Thank you.")]), "answered_not_interested");
+  assert.equal(terminal([...screen, listing, user("Yes."), help, user("I don't think so."),
+    agent("Understood. Thanks for letting me know.")]), "answered_not_interested");
+  for (const turns of [[listing, user("I don't think so.")],
+    [help, user("I don't think so. Can you email me the details?")],
+    [help, user("I don't think so."), user("Actually, could you explain what you do first?")]]) {
+    assert.notEqual(terminal([...screen, ...turns]), "answered_not_interested");
+  }
+});
+
 test("carrier and office mailboxes override generic disconnects, not a later live exchange", async () => {
   const api = await import("../src/lib/elevenLabsPostCall");
   const user = (message: string) => ({role:"user", message});
