@@ -19,7 +19,7 @@ import { buildVoicePerformanceLog } from "./elevenLabsPerformanceLog";
 import { isExplicitServiceRefusalText } from "./elevenLabsServiceRefusal";
 import { hasClearLiveTransferConsent, isMisfiredLiveTransferRequest } from "./elevenLabsTransferConsent";
 import { looksLikeCallEndingRequest, looksLikeDoNotCall } from "./elevenLabsDoNotCall";
-import { hasReciprocalListingConversation, hasScreeningMailboxHandoff, hasTerminalCarrierUnavailable, hasTerminalGoogleCallAssistUnavailable, hasTerminalMailboxDeliveryFailure, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isCompletedRecordedMailboxGreeting, isRecordingOrScreeningArtifact, isScreeningNameEcho } from "./elevenLabsRecordingState";
+import { hasReciprocalListingConversation, hasScreeningMailboxHandoff, hasTerminalCarrierUnavailable, hasTerminalGoogleCallAssistUnavailable, hasTerminalMailboxDeliveryFailure, hasTerminalVoicemailManagementMenu, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isCompletedRecordedMailboxGreeting, isRecordingOrScreeningArtifact, isRecordingTimerEvent, isScreeningNameEcho } from "./elevenLabsRecordingState";
 import { requestInfoEmailApproval } from "./requestInfoEmailApproval";
 import { postSheetUpdate, requestVoiceQueueRefill } from "./sheetUpdateClient";
 import { updateVoiceLeadRow } from "./updateVoiceLeadRow";
@@ -540,7 +540,7 @@ export function shouldTreatAsDeferredContact(conversation: ElevenLabsConversatio
     return false;
   }
 
-  const text = normalizeText(userMessages(conversation).join(" "));
+  const text = normalizeText(liveContactMessages(conversation).join(" "));
   if (
     !text ||
     /\b(?:not interested|no thanks|do not need help|don't need help|dont need help|all set|stop calling|do not call|don't call)\b/.test(
@@ -1011,6 +1011,7 @@ function liveContactMessages(conversation: ElevenLabsConversation): string[] {
 
   return userMessages(conversation).filter((message) =>
     hasMeaningfulSpokenContent(message) &&
+    !isRecordingTimerEvent(message) &&
     !isCompletedRecordedMailboxGreeting(message) &&
     !/^\s*\[?(?:inaudible|unintelligible|silence|noise)\]?\s*$/i.test(message) &&
     !/\b(?:please leave (?:me |us )?(?:a |your )?message|after the (?:tone|beep)|at the beep|your call has been forwarded|mailbox is full)\b/i.test(message),

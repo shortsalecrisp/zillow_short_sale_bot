@@ -3,12 +3,12 @@ import { matchesReviewedFirstName } from "./elevenLabsContactIdentity";
 import { looksLikeCallEndingRequest, looksLikeDoNotCall } from "./elevenLabsDoNotCall";
 import {
   hasReciprocalListingConversation, hasTerminalCarrierUnavailable, hasTerminalGoogleCallAssistUnavailable,
-  hasTerminalVoicemailManagementMenu, isCompletedPersonalVoicemailGreeting, isRecordedNoVoicemailGreeting,
-  isRecordedTextOnlyGreeting,
+  hasTerminalScreeningMailbox, hasTerminalVoicemailManagementMenu, isCompletedRecordedMailboxGreeting,
+  isRecordedNoVoicemailGreeting, isRecordedTextOnlyGreeting, isRecordingTimerEvent,
 } from "./elevenLabsRecordingState";
 import { readProviderConversationHistory } from "./elevenLabsTerminalPermission";
 
-const SETTLE_MS = 10_000;
+export const MAILBOX_SETTLE_MS = 10_000;
 const END_PUNCTUATION = /[.!]$/;
 const NO_MESSAGE = /\b(?:(?:mailbox|voice ?mail box) (?:is )?(?:currently )?full|(?:mailbox|voice ?mail box) (?:has not|hasn't) been set up|(?:mailbox|voice ?mail box) (?:cannot|can't) accept (?:any )?messages)\b/;
 const READY = /^(?:(?:nothing has been recorded[.! ]+|(?:we have |the system has )?not detected a message[.! ]+))?(?:please )?(?:(?:record|start recording) your message after the (?:tone|beep)|(?:start recording|record) after the (?:tone|beep)|leave your message at the (?:tone|beep))\b(?:[.! ]*$|[.! ]+(?:simply hang up|press (?:#|pound)|when you have finished recording)\b)/;
@@ -20,7 +20,7 @@ const answer = (decision: Decision, wait_token = "", ok = true): Permission => (
 const normalize = (text: string) => text.trim().toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ");
 
 function completeInvitation(text: string): boolean {
-  if (isCompletedPersonalVoicemailGreeting(text)) return true;
+  if (isCompletedRecordedMailboxGreeting(text) && !isRecordedNoVoicemailGreeting(text) && !isRecordedTextOnlyGreeting(text)) return true;
   if (!END_PUNCTUATION.test(text) || /\?|\.{2,}|\b(?:i(?:'m| am) here|my greeting says|reading|for example)\b/.test(text)) return false;
   const namedGreeting = /^(?:(?:hi|hello)[.!?, ]+)?(?:you(?:'ve| have) reached|this is|thank you for calling)\b/.test(text);
   const textOption = /\b(?:text me|send me (?:a )?text)\b/.test(text);
@@ -42,7 +42,7 @@ function isUnrelatedMailbox(messages: string[], index: number, firstName: string
     /\b(?:thank you for (?:calling|contacting)|welcome to)\b.{0,80}\b(?:bulletin|newspaper|gazette)\b/.test(text) &&
     /\b(?:classifieds?|legal ads)\b/.test(text) && /\b(?:menu options|extension|press|dial)\b/.test(text));
   if (newspaper && /\b(?:classifieds?|invoices|publisher|office coordinator)\b/.test(greeting)) return true;
-  const named = greeting.match(/^(?:(?:hi|hello)[.!?, ]+)?(?:you(?:'ve| have) reached|this is) ([a-z][a-z'-]+)\b/)?.[1];
+  const named = greeting.match(/^(?:(?:hi|hello|hey)(?:,? there)?[.!?, ]+)?(?:(?:thanks|thank you)(?: so much)? for calling[.!?, ]+)?(?:you(?:'ve| have) reached|this is|it's) ([a-z][a-z'-]+)\b/)?.[1];
   return Boolean(/^[a-z][a-z'-]{2,}$/.test(firstName) && named && !matchesReviewedFirstName(named, firstName) &&
     named !== firstName && named[0] !== firstName[0] &&
     !/\b(?:team|group|office|realty|realtors?|brokerage|properties|homes|associates|department|administration)\b/.test(greeting));
@@ -53,6 +53,29 @@ function verifyWaitToken(value: unknown, identity: string, secret: string): numb
   const [started, signature] = value.split(".");
   const want = createHmac("sha256", secret).update(`${identity}:${started}`).digest();
   return timingSafeEqual(want, Buffer.from(signature, "hex")) ? Number(started) : null;
+}
+
+function receiptIdentity(conversationId: string, attempt: number, messages: string[]): string {
+  const fingerprint = createHash("sha256").update(JSON.stringify(messages)).digest("hex");
+  return `${conversationId}:${attempt}:${fingerprint}`;
+}
+
+function callerWords(entries: NonNullable<ReturnType<typeof readProviderConversationHistory>>): string[] {
+  return entries.filter(entry => entry.role === "user" && /[\p{L}\p{N}]/u.test(entry.message ?? "") &&
+    !isRecordingTimerEvent(entry.message ?? "")).map(entry => normalize(entry.message!));
+}
+
+// A tool-dispatch node waits; it never speaks or returns delivery permission.
+// A separate guard invocation is required with freshly bound caller history.
+export function getMailboxQuietWaitMs(value: unknown, secret: string, now = Date.now()): number | null {
+  const input = value as Record<string, unknown> | null;
+  if (!secret || !input || typeof input.conversation_id !== "string" ||
+      !/^conv_[a-z0-9]+$/i.test(input.conversation_id) || ![1, "1"].includes(input.attempt as number | string)) return null;
+  const entries = readProviderConversationHistory(input.history);
+  if (!entries) return null;
+  const started = verifyWaitToken(input.wait_token, receiptIdentity(input.conversation_id, 1, callerWords(entries)), secret);
+  if (started === null || started > now || now - started > 60_000) return null;
+  return Math.max(0, MAILBOX_SETTLE_MS - (now - started));
 }
 
 // Only provider-bound transcript/attempt bindings from the authenticated tool
@@ -66,17 +89,17 @@ export function assessElevenLabsMailboxPermission(value: unknown, secret: string
   if (!attempt) return answer("hold");
   if (hasReciprocalListingConversation(entries)) return answer("live");
 
-  const userEntries = entries.filter(entry => entry.role === "user" && /[\p{L}\p{N}]/u.test(entry.message ?? ""));
-  const messages = userEntries.map(entry => normalize(entry.message!));
+  const messages = callerWords(entries);
   const latest = messages.at(-1) ?? "";
   if (!latest) return answer("hold");
-  if (looksLikeDoNotCall(latest) || looksLikeCallEndingRequest(latest) ||
-      /\b(?:who is this|what(?:'s| is) this about|i(?:'m| am) (?:here|listening)|can you hear me|can you call me back|(?:don't|do not) (?:connect|transfer|call)|never mind)\b/.test(latest)) return answer("live");
+  if (messages.some(text => looksLikeDoNotCall(text) || looksLikeCallEndingRequest(text))) return answer("live");
+  if (/\b(?:who is this|what(?:'s| is) this about|i(?:'m| am) (?:here|listening)|can you hear me|can you call me back|(?:don't|do not) (?:connect|transfer|call)|never mind)\b/.test(latest)) return answer("live");
+  if (/^(?:please[, ]+)?(?:hold on|hold please|please hold|please wait|wait(?: a (?:second|moment))?)[.! ]*$/.test(latest)) return answer("live");
   const menuKey = (text: string) => text.replace(/[.!?,]/g, "").replace(/\b0\b/g, "zero").replace(/\s+/g, " ").trim();
   const prior = messages.at(-2) ?? "";
   const repeatedMenu = END_PUNCTUATION.test(latest) && MENU.test(latest) &&
     END_PUNCTUATION.test(prior) && MENU.test(prior) && menuKey(prior) === menuKey(latest);
-  if (repeatedMenu || hasTerminalVoicemailManagementMenu(entries) || hasTerminalCarrierUnavailable(entries) ||
+  if (repeatedMenu || hasTerminalVoicemailManagementMenu(entries) || hasTerminalCarrierUnavailable(entries) || hasTerminalScreeningMailbox(entries) ||
     hasTerminalGoogleCallAssistUnavailable(entries) || isRecordedNoVoicemailGreeting(latest) || isRecordedTextOnlyGreeting(latest) ||
     (END_PUNCTUATION.test(latest) && NO_MESSAGE.test(latest) && !latest.includes("?") && !/\b(?:if|says|said|your mailbox)\b/.test(latest))) return answer("exit");
 
@@ -87,20 +110,22 @@ export function assessElevenLabsMailboxPermission(value: unknown, secret: string
       !/\b(?:press|dial|hold|record|message|leave|calling|voicemail)\b/.test(latest)) return answer("live");
     return answer("hold");
   }
+  // A completed native record-after-tone instruction is sufficient for a
+  // silent second-attempt exit, not for first-attempt delivery on its own.
+  if (attempt === 2) return answer("exit");
   const greetingIndex = ready ? messages.length - 2 : messages.length - 1;
   if (ready && (greetingIndex < 0 || !completeInvitation(messages[greetingIndex]))) return answer("hold");
   const first = typeof input.first_name === "string" ? normalize(input.first_name).split(" ")[0] ?? "" : "";
   const full = typeof input.full_name === "string" ? normalize(input.full_name) : "";
-  if (isUnrelatedMailbox(messages, greetingIndex, first, full) || attempt === 2) return answer("exit");
+  if (isUnrelatedMailbox(messages, greetingIndex, first, full)) return answer("exit");
   if (entries.some(entry => entry.role === "agent" && /\b(?:your listing|bring yoni|join this call now|would help with lender)\b/.test(normalize(entry.message ?? "")))) return answer("hold");
   if (ready) return answer("deliver");
 
-  const fingerprint = createHash("sha256").update(JSON.stringify(messages)).digest("hex");
-  const identity = `${input.conversation_id}:${attempt}:${fingerprint}`;
+  const identity = receiptIdentity(input.conversation_id, attempt, messages);
   const token = input.wait_token;
   if (typeof token === "string" && token !== "") {
     const started = verifyWaitToken(token, identity, secret);
-    if (started !== null && now - started >= SETTLE_MS && now - started <= 60_000) return answer("deliver");
+    if (started !== null && now - started >= MAILBOX_SETTLE_MS && now - started <= 60_000) return answer("deliver");
     return answer("hold", token);
   }
   const signature = createHmac("sha256", secret).update(`${identity}:${now}`).digest("hex");

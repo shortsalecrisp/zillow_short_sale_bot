@@ -1,7 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
+import { setTimeout as wait } from "node:timers/promises";
 import { Router, type Request, type Response } from "express";
 import { assessElevenLabsTerminalPermission } from "../lib/elevenLabsTerminalPermission";
-import { assessElevenLabsMailboxPermission } from "../lib/elevenLabsMailboxPermission";
+import { assessElevenLabsMailboxPermission, getMailboxQuietWaitMs } from "../lib/elevenLabsMailboxPermission";
 
 export function createElevenLabsTerminalRouter(secret: string | undefined): Router {
   const router = Router();
@@ -29,6 +30,18 @@ export function createElevenLabsTerminalRouter(secret: string | undefined): Rout
   router.post("/validate-mailbox", (req: Request, res: Response) => {
     const result = assessElevenLabsMailboxPermission(req.body, secret!);
     res.status(result.ok ? 200 : 400).json(result);
+  });
+  router.post("/wait-for-mailbox", async (req: Request, res: Response) => {
+    const ms = getMailboxQuietWaitMs(req.body, secret!);
+    if (ms === null) { res.status(409).json({ ok: false }); return; }
+    const abort = new AbortController();
+    res.once("close", () => abort.abort());
+    try {
+      await wait(ms, undefined, { signal: abort.signal });
+      if (!abort.signal.aborted) res.json({ ok: true, recheck_required: true });
+    } catch (error) {
+      if (!abort.signal.aborted) throw error;
+    }
   });
   return router;
 }

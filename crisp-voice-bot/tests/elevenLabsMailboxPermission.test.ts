@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assessElevenLabsMailboxPermission } from "../src/lib/elevenLabsMailboxPermission";
+import { assessElevenLabsMailboxPermission, getMailboxQuietWaitMs } from "../src/lib/elevenLabsMailboxPermission";
+import { isRecordingOrScreeningArtifact } from "../src/lib/elevenLabsRecordingState";
 
 const secret = "synthetic-mailbox-test";
 const time = 1_800_000_000_000;
@@ -8,8 +9,9 @@ const mailbox = "Hi. You've reached Alex Owner. Feel free to send me a text or l
 const office = "Please leave a brief but detailed message, and someone will return your call as soon as possible. Thank you, and have a great day.";
 const carrier = "Nothing has been recorded. Record your message after the tone.";
 const menu = "Thank you for calling. To speak to a representative, please press zero.";
+const wrap = (messages: string[]) => JSON.stringify({ "x-elevenlabs-history": true, entries: messages.map(message => ({ role: "user", message })) });
 const run = (messages: string[], extra = {}, now = time) => assessElevenLabsMailboxPermission({
-  history: JSON.stringify({ "x-elevenlabs-history": true, entries: messages.map(message => ({ role: "user", message })) }),
+  history: wrap(messages),
   conversation_id: "conv_synthetic", attempt: 1, first_name: "Alex", full_name: "Alex Owner", ...extra,
 }, secret, now);
 
@@ -24,6 +26,41 @@ test("ordinary mailbox permission requires ten real seconds and an unaltered aut
   assert.equal(run([mailbox], { wait_token: check.wait_token.slice(0, -1) + "z" }, time + 11_000).decision, "hold");
   assert.equal(run([mailbox], state, time + 61_000).decision, "hold");
   assert.equal(run([mailbox], { ...state, attempt: false }, time + 11_000).decision, "hold");
+});
+
+test("provider timer continuation is not spoken history; the quiet wait only returns a bounded delay", () => {
+  const wait_token = run([mailbox]).wait_token;
+  const input = { wait_token, history: wrap([mailbox]), conversation_id: "conv_synthetic", attempt: 1 };
+  assert.equal(getMailboxQuietWaitMs(input, secret, time), 10_000);
+  assert.equal(getMailboxQuietWaitMs(input, secret, time + 9_990), 10);
+  assert.equal(getMailboxQuietWaitMs(input, secret, time + 10_000), 0);
+  assert.equal(getMailboxQuietWaitMs({ ...input, history: wrap([mailbox, "Who is this?"]) }, secret, time), null);
+  assert.equal(getMailboxQuietWaitMs({ ...input, attempt: 2 }, secret, time), null);
+  assert.equal(getMailboxQuietWaitMs({ ...input, wait_token: "" }, secret, time), null);
+  assert.equal(run([mailbox, "[skip_turn_wait_elapsed]"], { wait_token }, time + 10_000).decision, "deliver");
+  assert.equal(run([mailbox, "Hold on."], { wait_token }, time + 10_000).decision, "live");
+  assert.equal(run([mailbox, "Who is this?"], { wait_token }, time + 10_000).decision, "live");
+  assert.equal(isRecordingOrScreeningArtifact([{ role: "user", message: mailbox }, { role: "user", message: "[skip_turn_wait_elapsed]" }]), true);
+});
+
+test("completed carrier, personal and screening mailboxes end attempt two without authority to deliver", () => {
+  for (const text of [
+    "Your call has been forwarded to voicemail. The person you're trying to reach is not available. At the tone, please record your message. When you have finished recording, you may hang up.",
+    "The Google subscriber you have called is not available. Please leave a message after the tone.",
+    "Hey, it's Alex. Leave a message. I'll call you back.",
+    "Hey, there. Thanks so much for calling. This is Alex Owner. I'm unable to come to the phone. Please leave me a message or feel free to text. We will talk soon. Bye.",
+    "Hi, this is Alex Owner. I am either with a client or away from my phone. If you wanna leave me a brief message or shoot me a text, I will get back to you as soon as I can.",
+  ]) {
+    assert.equal(run([text], { attempt: 2 }).decision, "exit", text);
+    assert.notEqual(run([text]).decision, "deliver");
+  }
+  assert.equal(run(["Your call has been forwarded to voicemail. At the tone, please..."], { attempt: 2 }).decision, "hold");
+  const screener = ["Hi. If you record your name and reason for calling, I'll see if this person is available.",
+    "Thanks, Maya. Please stay on the line.",
+    "I'm sorry, this person is not available. If you would like to leave an additional message, please reply after the tone."];
+  assert.equal(run(screener, { attempt: 2 }).decision, "exit");
+  assert.equal(run(screener.slice(0, -1), { attempt: 2 }).decision, "hold");
+  assert.equal(run([...screener, "Can you call me back?"], { attempt: 2 }).decision, "live");
 });
 
 test("carrier readiness is an exception only immediately after a completed, relevant invitation", () => {

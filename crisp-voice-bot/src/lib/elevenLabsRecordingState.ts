@@ -34,6 +34,11 @@ function normalizeText(value: string): string {
   return value.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ").trim();
 }
 
+// ElevenLabs emits this as a user-role event, even though no one spoke.
+export function isRecordingTimerEvent(message: string): boolean {
+  return /^\[skip_turn_wait_elapsed\]$/i.test(message.trim());
+}
+
 export function isRecordingSilenceCommentary(message: string): boolean {
   const text = normalizeText(message).replace(/[()]/g, "");
   return /^no action needed[.!,:; -]+waiting silently[.!,:; -]+as this is a recording and not a live person[.! ]*$/.test(text) ||
@@ -105,6 +110,19 @@ export function isCompletedRecordedMailboxGreeting(message: string): boolean {
     isCarrierMailboxInvitation(message) || isCompletedPersonalVoicemailGreeting(message);
 }
 
+export function hasTerminalScreeningMailbox(transcript: readonly RecordingStateTranscriptItem[]): boolean {
+  const messages = transcript.filter(turn => turn.role === "user" &&
+      /\p{L}/u.test(turn.message ?? "") && !isRecordingTimerEvent(turn.message ?? ""))
+    .map(turn => normalizeText(turn.message ?? ""));
+  const latest = messages.at(-1) ?? "";
+  const opening = messages.findIndex(text =>
+    /\bif you record your name and reason for calling,? i'll see if this person is available\b/.test(text));
+  return opening >= 0 && messages.slice(0, opening).every(text => /^(?:hi|hello)[.! ]*$/.test(text)) &&
+    messages.slice(opening + 1, -1).every(text =>
+      /^(?:(?:thanks|thank you)(?:,? maya)?[.! ]+)?please stay on the line[.! ]*$/.test(text)) &&
+    /^(?:i'm sorry[,. ]+)?this person is not available[.! ]+if you would like to leave an additional message,? please (?:reply|speak|record your message) after the (?:tone|beep)[.! ]*$/.test(latest);
+}
+
 export function hasTerminalCarrierUnavailable(transcript: readonly RecordingStateTranscriptItem[]): boolean {
   const lastCallerTurn = transcript.filter(item => item.role === "user" && /\d|\p{L}/u.test(item.message ?? "")).at(-1);
   return /^(?:telephone number[, ]+)?(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]?\d{3}[ .-]?\d{4} (?:is not available|(?:can't|cannot) take your call now)[.! ]*$/.test(normalizeText(lastCallerTurn?.message ?? ""));
@@ -141,6 +159,7 @@ export function hasReciprocalListingConversation(transcript: readonly RecordingS
 
 function isCarrierMailboxInvitation(message: string): boolean {
   const text = normalizeText(message);
+  if (/^(?:your call has been forwarded to (?:an automated (?:voice messaging|voicemail) system|voice ?mail)[.! ]+(?:the person you're trying to reach is not available[.! ]+)?|the google subscriber you have called is not available[.! ]+)(?:(?:at the (?:tone|beep),? please record your message|please leave a message after the (?:tone|beep))[.! ]*)(?:when you have finished recording,? you may hang up[.! ]*)?$/.test(text)) return true;
   return /^please leave your message for (?:\+?[\d ()-]{7,}|[a-z][a-z' -]{1,60})[.! ]*$/.test(text) ||
     /^(?:(?:nothing has been recorded[.! ]+)?(?:please )?record your message after the tone|(?:please )?leave your message at the tone)(?:[.! ]*$|[.! ]+(?:simply hang up|press (?:#|pound)|when you have finished recording)\b|[.! ]+press #)/.test(text);
 }
@@ -171,7 +190,18 @@ export function isCompletedPersonalVoicemailGreeting(message: string): boolean {
   const awayFromPhoneGreeting = /\b(?:i(?:'m| am) away from my phone|i(?:'m| am) helping another client)\b/.test(text) &&
     /\bplease leave (?:me )?(?:your |a )?(?:message|name|phone number|number)\b/.test(text) &&
     /\bi(?:'ll| will) (?:get back to you|return your call|give you a call back|call you back)\b/.test(text);
-  return textOrVoicemail || officeGreeting || standardPersonal || completedReturnGreeting || awayFromPhoneGreeting;
+  // Recognize complete mailbox utterances by structure, including informal
+  // greetings, contact-detail lists, and optional texting or bilingual tails.
+  const structuredOpening = /^(?:(?:hi|hello|hey)(?:,? there)?[.!?, ]+)?(?:(?:thanks|thank you)(?: so much)? for calling[.!?, ]+)?(?:this is|it's|you(?:'ve| have) reached)\b/.test(text);
+  const recordedInvitation = /\b(?:please (?:do |feel free to )?|feel free to |if you (?:would|will|wanna|want to) )?leave (?:me |us )?(?:a |your )?(?:(?:brief|quick|detailed) )?(?:voice ?mail|message|name|number)\b/.test(text);
+  const hasAwayContext = /\b(?:sorry.{0,14}missed (?:you|your call)|away from (?:my |the )?(?:phone|desk)|unable to (?:answer|take|come to)|with a client|not answering your call|not (?:at the office|available)|can't (?:answer|take))\b/.test(text);
+  const hasReturnContext = /\b(?:i(?:'ll| will|'m gonna)|we(?:'ll| will)) (?:call you back|get back (?:to|with) you|return your call|give you a call back|talk soon)\b/.test(text);
+  const hasEnding = /\b(?:thank you for calling|thanks|thank you|bye(?:-bye)?|goodbye|gracias|as soon as (?:possible|i can)|talk soon|call you back)[.! ]*$/.test(text);
+  const compactGreeting = /^(?:hi|hello|hey)[,.! ]+(?:it's|this is) [a-z][a-z'-]+[.! ]+leave a message[.! ]+i(?:'ll| will) call you back[.! ]*$/.test(text);
+  const reachedMailbox = /^(?:(?:hi|hello|hey)[.!?, ]+)?you(?:'ve| have) reached\b/.test(text) &&
+    /\b(?:please |feel free to )?(?:send me a text or leave me a voicemail|leave me a voicemail or send me a text)\b/.test(text) && hasEnding;
+  return textOrVoicemail || officeGreeting || standardPersonal || completedReturnGreeting || awayFromPhoneGreeting ||
+    compactGreeting || reachedMailbox || (structuredOpening && recordedInvitation && hasAwayContext && hasReturnContext && hasEnding && !/\.{2,}|…/.test(text));
 }
 
 export function hasTerminalMailboxDeliveryFailure(transcript: readonly { role?: string; message?: string | null }[]): boolean {
@@ -257,11 +287,12 @@ export function isRecordingOrScreeningArtifact(
   summary = "",
 ): boolean {
   if (hasTerminalVoicemailManagementMenu(transcript)) return true;
+  if (hasTerminalScreeningMailbox(transcript)) return true;
   if (isAutomatedMessageTakerConversation(transcript)) return true;
   const messages = transcript
     .filter((item) => item.role === "user" && typeof item.message === "string")
     .map((item) => item.message!.trim())
-    .filter(Boolean);
+    .filter(message => message && !isRecordingTimerEvent(message));
   const combined = normalizeText(`${summary} ${messages.join(" ")}`);
   const hasGoogleCallAssist = /\bcall assist by google\b/.test(combined);
   const hasAutomationSignal =
