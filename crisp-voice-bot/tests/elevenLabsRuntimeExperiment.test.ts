@@ -183,7 +183,7 @@ test("r34 preserves the reconciled r33 interval and excludes its transition seco
 });
 
 test("r35 keeps the r34 interval and rejects the mixed transition second",()=>{
- const [previous,current]=ELEVENLABS_V4_PRODUCTION_RELEASES.slice(-3, -1);
+ const [previous,current]=ELEVENLABS_V4_PRODUCTION_RELEASES.slice(6, 8);
  assert.equal(previous.releaseId,'maya_v4_production_20261202_r34');
  assert.equal(previous.releaseEndedAt,current.releaseStartedAt);
  assert.equal(current.releaseId,'maya_v4_production_20261204_r35');
@@ -196,7 +196,7 @@ test("r35 keeps the r34 interval and rejects the mixed transition second",()=>{
 });
 
 test("r36 preserves r35 as a separate completed phase and requires exact final identity", () => {
-  const [old, current] = ELEVENLABS_V4_PRODUCTION_RELEASES.slice(-2);
+  const [old, current] = ELEVENLABS_V4_PRODUCTION_RELEASES.slice(7, 9);
   assert.equal(old.releaseId, "maya_v4_production_20261204_r35");
   assert.equal(old.releaseEndedAt, current.releaseStartedAt);
   assert.equal(current.releaseId, "maya_v4_production_20261207_r36");
@@ -208,4 +208,19 @@ test("r36 preserves r35 as a separate completed phase and requires exact final i
   assert.equal(v4ProductionReceiptRelease({ ...receipt, versionId: current.versionId, startTimeUnixSecs: transition }), null);
   assert.equal(v4ProductionReceiptRelease({ ...receipt, versionId: current.versionId, startTimeUnixSecs: transition + 1 })?.releaseId, current.releaseId);
   assert.equal(v4ProductionReceiptRelease({ ...receipt, versionId: old.versionId, startTimeUnixSecs: transition + 1 }), null);
+});
+
+test("r37 keeps r36 receipts at their original release and excludes the mixed transition second", () => {
+  const [old, current] = ELEVENLABS_V4_PRODUCTION_RELEASES.slice(-2);
+  assert.equal(old.releaseId, "maya_v4_production_20261207_r36");
+  assert.equal(old.releaseEndedAt, current.releaseStartedAt);
+  assert.equal(current.releaseId, "maya_v4_production_20261208_r37");
+  const second = Math.floor(Date.parse(current.releaseStartedAt) / 1000);
+  const r = {finalReceiptMatched:true,testMode:false,durationSecs:20,branchId:ELEVENLABS_V4_PRODUCTION.branchId};
+  for (const versionId of [old.versionId, current.versionId]) {
+    assert.equal(v4ProductionReceiptRelease({...r,versionId,startTimeUnixSecs:second}),null);
+  }
+  assert.equal(v4ProductionReceiptRelease({...r,versionId:old.versionId,startTimeUnixSecs:second-1})?.releaseId,old.releaseId);
+  assert.equal(v4ProductionReceiptRelease({...r,versionId:current.versionId,startTimeUnixSecs:second+1})?.releaseId,current.releaseId);
+  assert.equal(v4ProductionReceiptRelease({...r,versionId:old.versionId,startTimeUnixSecs:second+1}),null);
 });
