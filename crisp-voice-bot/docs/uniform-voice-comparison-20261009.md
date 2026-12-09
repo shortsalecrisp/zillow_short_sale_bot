@@ -1,8 +1,36 @@
 # Uniform Conversion Comparison
 
-Current production script revision is r36. The owner ended the 50/50 experiment on November 25
+Current production script revision is r37. The owner ended the 50/50 experiment on November 25
 and selected v4 Turbo for all new conversations. This is an owner decision, not a proven
 statistical winner. Earlier releases and the closed comparison remain historical and are never pooled.
+
+## December 8: R37 speech-free mailbox wait
+
+R37 starts at the independent final readback boundary `2026-12-09T03:06:10.826Z`
+(exclude its transition second), with Flash inactive at 0% and v4 at 100%. The
+release receipt is `r37-mailbox-release/comparison-receipt.json` in the local release
+workspace. R36 remains separately attributable up to this boundary.
+
+ElevenLabs timed skip-turn deliberately requests a generated check-in at expiry.
+R37 replaces the first-attempt wait subagent with an authenticated, interruptible,
+speech-free tool dispatch. It waits only for the remainder of the signed
+ten-second interval, returns no authorization, and sends execution to the
+existing mailbox guard with refreshed history. The native voicemail action and
+its two live/stop overrides remain unchanged; only the two authenticated
+first-attempt delivery edges reach it. Unknown, failed and interrupted checks
+cannot authorize delivery. A provider timer marker is not caller speech.
+Completed second-attempt carrier, screening and personal mailbox recordings enter
+the guarded silent exit. The same recording recognition protects final contact
+labels. Existing lead, takeover, opt-out, callback, transfer and schedule guards
+remain in force.
+
+Keep the three branch/allocation GETs and separately verify transfer audio, the
+mailbox guard, and the new wait tool with one GET each. This release also
+reconciles the exact own boolean `false` at
+`platform_settings.overrides.conversation_config_override.tts.gain_db`, a disabled
+override permission newly echoed by ElevenLabs on both branches. Reproduces the
+original protected-platform digest; does not remove or change actual TTS gain.
+Synthetic replays and readbacks are not acoustic or organic delivery evidence.
 
 ## December 8: Exact ElevenLabs readback compatibility
 

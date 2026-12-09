@@ -139,6 +139,22 @@ export const R36_PRODUCTION = {
   },
 };
 
+export const R37_PRODUCTION = {
+  ...R36_PRODUCTION,
+  cohort: 'maya_v4_production_20261208_r37',
+  startedAt: '2026-12-09T03:06:10.826Z',
+  sharedHash: 'ea5c8707f4cc7eb1a0c694e7a34805ba28462ef68fa5e3c7af642f7b17fb6443',
+  workflowHash: '4c0ea5c688ed492a6d13a114b43a59032944d53e0ad6f7bf50939e7e2b361892',
+  arms: [
+    {...R36_PRODUCTION.arms[0],versionId:'agtvrsn_1701m9cc7rkdfwhakv27fgse2amb'},
+    {...R36_PRODUCTION.arms[1],versionId:'agtvrsn_7901m9cc7zxtftprs4r7tcyb775j'},
+  ],
+  mailboxWait: {
+    toolId: 'tool_1001m9cc53csfj3vkhvk7hgrrg27',
+    configHash: 'f525f0d88f699ec25e8cd64d3785e5f88c73afc06287392b9a7a6a7f2bb73900',
+  },
+};
+
 export const canonical = value => Array.isArray(value) ? value.map(canonical)
   : value && typeof value === 'object'
     ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
@@ -311,7 +327,7 @@ export function validateComparison(agents, allocation, expected = R28_COMPARISON
   return validatePinnedAllocation(agents, allocation, expected, [50, 50]);
 }
 
-export function validateV4Production(agents, allocation, expected = R36_PRODUCTION) {
+export function validateV4Production(agents, allocation, expected = R37_PRODUCTION) {
   return { ...validatePinnedAllocation(agents, allocation, expected, [0, 100]), mode: 'v4_production',
     productionStartedAt: '2026-11-25T17:40:58.963Z', comparisonEndedAt: '2026-11-25T17:40:58.101Z' };
 }
@@ -383,6 +399,7 @@ const mailboxBodyReadbackDefaults = [
 ];
 const mailboxPlatformReadbackDefaults = [
   [['workspace_overrides', 'webhooks', 'audio_as_url'], false],
+  [['overrides', 'conversation_config_override', 'tts', 'gain_db'], false],
 ];
 
 function omitExactReadbackDefaults(root, rules, matched, prefix = '') {
@@ -423,7 +440,7 @@ function validatePinnedAllocation(agents, allocation, expected, percentages) {
     'Complete provider branch allocation required');
   const active = results.filter(branch => !branch.is_archived && branch.current_live_percentage > 0);
   assert.equal(active.length, percentages.filter(value => value > 0).length, 'Unexpected live branch allocation');
-  const usesMailboxReadbackDefaults = [R35_PRODUCTION.cohort, R36_PRODUCTION.cohort].includes(expected.cohort) &&
+  const usesMailboxReadbackDefaults = [R35_PRODUCTION.cohort, R36_PRODUCTION.cohort, R37_PRODUCTION.cohort].includes(expected.cohort) &&
     percentages[0] === 0 && percentages[1] === 100;
   const bodies = [];
   const arms = agents.map((agent, index) => {
@@ -473,7 +490,7 @@ export async function verifyLiveComparison({ apiKey, expected = R28_COMPARISON }
   return verifyLivePinnedAllocation({ apiKey, expected }, validateComparison, fetcher);
 }
 
-export async function verifyLiveV4Production({ apiKey, expected = R36_PRODUCTION }, fetcher = fetch) {
+export async function verifyLiveV4Production({ apiKey, expected = R37_PRODUCTION }, fetcher = fetch) {
   return verifyLivePinnedAllocation({ apiKey, expected }, validateV4Production, fetcher);
 }
 
@@ -519,6 +536,18 @@ export async function verifyLiveMailboxGuard({ apiKey, expected = R36_PRODUCTION
   assert.equal(tool.id, expected.toolId, 'Mailbox guard identity mismatch');
   const configHash = digest(comparisonAvailabilityTool(tool.tool_config));
   assert.equal(configHash, expected.configHash, 'Mailbox guard config drifted');
+  return { ok: true, readOnly: true, toolId: tool.id, configHash };
+}
+
+export async function verifyLiveMailboxWait({ apiKey, expected = R37_PRODUCTION.mailboxWait }, fetcher = fetch) {
+  assert.ok(apiKey && /^tool_[a-z0-9]+$/.test(expected?.toolId ?? ''), 'Exact mailbox wait tool required');
+  const response = await fetcher('https://api.elevenlabs.io/v1/convai/tools/' + expected.toolId,
+    { method: 'GET', headers: { 'xi-api-key': apiKey }, signal: AbortSignal.timeout(45000) });
+  assert.ok(response.ok, `Mailbox wait tool read failed HTTP ${response.status}`);
+  const tool = await response.json();
+  assert.equal(tool.id, expected.toolId, 'Mailbox wait identity mismatch');
+  const configHash = digest(comparisonAvailabilityTool(tool.tool_config));
+  assert.equal(configHash, expected.configHash, 'Mailbox wait config drifted');
   return { ok: true, readOnly: true, toolId: tool.id, configHash };
 }
 

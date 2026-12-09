@@ -107,7 +107,8 @@ test('approved December 2 response defaults are exact and nonmutating',()=>{
 test('mailbox production accepts only the verified December 8 GET defaults', () => {
   const baseline = validator.R36_PRODUCTION.arms.map((arm, i) => ({
     ...fixture(i), version_id: arm.versionId,
-    platform_settings: { workspace_overrides: { webhooks: { send_audio: false } } },
+    platform_settings: { workspace_overrides: { webhooks: { send_audio: false } },
+      overrides: { conversation_config_override: { tts: { voice_id: true } } } },
     whatsapp_accounts: [], procedures: {},
   }));
   const pinned = { ...validator.R36_PRODUCTION,
@@ -123,13 +124,14 @@ test('mailbox production accepts only the verified December 8 GET defaults', () 
     agent.subagent_config = { pre_tool_speech: 'off', self_subagent: null, agents: [], dynamic_subagent: null };
     agent.prompt.built_in_tools.run_code = null;
     a.platform_settings.workspace_overrides.webhooks.audio_as_url = false;
+    a.platform_settings.overrides.conversation_config_override.tts.gain_db = false;
   };
   const fresh = structuredClone(baseline);
   decorate(fresh[0]);
   decorate(fresh[1]);
   const before = structuredClone(fresh);
   const exactPaths = ['conversation_config.agent.subagent_config', 'conversation_config.agent.prompt.built_in_tools.run_code',
-    'platform_settings.workspace_overrides.webhooks.audio_as_url'];
+    'platform_settings.workspace_overrides.webhooks.audio_as_url', 'platform_settings.overrides.conversation_config_override.tts.gain_db'];
   const report = validator.validateV4Production(fresh, split, pinned);
   assert.deepEqual(report.arms.map(arm => arm.reconciledResponseDefaults), [exactPaths, exactPaths]);
   assert.ok(report.arms.every(arm => arm.protectedPlatformHash === pinned.protectedPlatformHash));
@@ -154,6 +156,9 @@ test('mailbox production accepts only the verified December 8 GET defaults', () 
     a => { a.platform_settings.workspace_overrides.webhooks.nested = { audio_as_url: false }; },
     a => { a.platform_settings.workspace_overrides.webhooks.send_audio = true; },
     a => { a.platform_settings.workspace_overrides.webhooks = []; },
+    a => { a.platform_settings.overrides.conversation_config_override.tts.gain_db = true; },
+    a => { a.platform_settings.overrides.conversation_config_override.tts.gain_db = 0; },
+    a => { a.conversation_config.tts.gain_db = 0; },
     a => { a.phone_numbers = ['different']; },
     a => { a.whatsapp_accounts = ['different']; },
     a => { a.procedures = { added: true }; },
@@ -181,6 +186,20 @@ test('the mailbox guard tool requires a separate exact read-only config check', 
   assert.equal(gets, 1);
   cfg.pre_tool_speech = 'force';
   await assert.rejects(validator.verifyLiveMailboxGuard({ apiKey: 'synthetic', expected }, fetcher), /config drifted/);
+});
+
+test('the speech-free wait tool has its own exact pin and requires one GET', async () => {
+  const cfg = { name:'wait_for_recorded_mailbox', interruption_mode:'allow', pre_tool_speech:'off', response_timeout_secs:15 };
+  const expected = { toolId:'tool_syntheticwait', configHash:digest(cfg) };
+  const calls = [];
+  const fetcher = async (url,options) => {
+    calls.push([url,options.method]);
+    return {ok:true,json:async()=>({id:expected.toolId,tool_config:cfg})};
+  };
+  assert.equal((await validator.verifyLiveMailboxWait({apiKey:'synthetic',expected},fetcher)).ok,true);
+  assert.deepEqual(calls,[['https://api.elevenlabs.io/v1/convai/tools/tool_syntheticwait','GET']]);
+  cfg.interruption_mode = 'disable_during_tool';
+  await assert.rejects(validator.verifyLiveMailboxWait({apiKey:'synthetic',expected},fetcher),/config drifted/);
 });
 
 test('only an own null conversation max-duration warning is a response default', () => {
