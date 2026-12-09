@@ -104,6 +104,68 @@ test('approved December 2 response defaults are exact and nonmutating',()=>{
   const nested={workspace_overrides:{nested:{additional_post_call_webhooks:[]}}};assert.deepEqual(validator.comparisonPlatformSettings(nested),nested);
 });
 
+test('mailbox production accepts only the verified December 8 GET defaults', () => {
+  const baseline = validator.R36_PRODUCTION.arms.map((arm, i) => ({
+    ...fixture(i), version_id: arm.versionId,
+    platform_settings: { workspace_overrides: { webhooks: { send_audio: false } } },
+    whatsapp_accounts: [], procedures: {},
+  }));
+  const pinned = { ...validator.R36_PRODUCTION,
+    sharedHash: digest(comparisonBody(baseline[0])), workflowHash: digest(baseline[0].workflow),
+    protectedPlatformHash: digest(baseline[0].platform_settings),
+    protectedResourceHashes: Object.fromEntries(['phone_numbers', 'whatsapp_accounts', 'procedures'].map(k => [k, digest(baseline[0][k])])),
+  };
+  const split = allocation();
+  split.results[0].current_live_percentage = 0;
+  split.results[1].current_live_percentage = 100;
+  const decorate = a => {
+    const agent = a.conversation_config.agent;
+    agent.subagent_config = { pre_tool_speech: 'off', self_subagent: null, agents: [], dynamic_subagent: null };
+    agent.prompt.built_in_tools.run_code = null;
+    a.platform_settings.workspace_overrides.webhooks.audio_as_url = false;
+  };
+  const fresh = structuredClone(baseline);
+  decorate(fresh[0]);
+  decorate(fresh[1]);
+  const before = structuredClone(fresh);
+  const exactPaths = ['conversation_config.agent.subagent_config', 'conversation_config.agent.prompt.built_in_tools.run_code',
+    'platform_settings.workspace_overrides.webhooks.audio_as_url'];
+  const report = validator.validateV4Production(fresh, split, pinned);
+  assert.deepEqual(report.arms.map(arm => arm.reconciledResponseDefaults), [exactPaths, exactPaths]);
+  assert.ok(report.arms.every(arm => arm.protectedPlatformHash === pinned.protectedPlatformHash));
+  assert.deepEqual(fresh, before);
+  assert.deepEqual(validator.validateV4Production([fresh[0], baseline[1]], split, pinned).arms[1].reconciledResponseDefaults, []);
+  assert.doesNotThrow(() => fresh.map(validator.comparisonV4MailboxReleaseBody));
+
+  for (const mutate of [
+    a => { a.conversation_config.agent.subagent_config.pre_tool_speech = 'force'; },
+    a => { a.conversation_config.agent.subagent_config.agents.push({ id: 'configured' }); },
+    a => { a.conversation_config.agent.subagent_config.self_subagent = {}; },
+    a => { a.conversation_config.agent.subagent_config.dynamic_subagent = {}; },
+    a => { a.conversation_config.agent.subagent_config.extra = null; },
+    a => { delete a.conversation_config.agent.subagent_config.dynamic_subagent; },
+    a => { a.conversation_config.agent.subagent_config = []; },
+    a => { a.conversation_config.agent.prompt.built_in_tools.run_code = {}; },
+    a => { a.conversation_config.agent.prompt.built_in_tools.other_new_tool = null; },
+    a => { a.platform_settings.workspace_overrides.webhooks.audio_as_url = true; },
+    a => { a.platform_settings.workspace_overrides.webhooks.audio_as_url = 'false'; },
+    a => { a.platform_settings.workspace_overrides.webhooks.audio_as_url = 0; },
+    a => { a.platform_settings.workspace_overrides.webhooks.audio_as_url = null; },
+    a => { a.platform_settings.workspace_overrides.webhooks.nested = { audio_as_url: false }; },
+    a => { a.platform_settings.workspace_overrides.webhooks.send_audio = true; },
+    a => { a.platform_settings.workspace_overrides.webhooks = []; },
+    a => { a.phone_numbers = ['different']; },
+    a => { a.whatsapp_accounts = ['different']; },
+    a => { a.procedures = { added: true }; },
+    a => { a.workflow.edges.reverse(); },
+  ]) {
+    const changed = structuredClone(fresh);
+    changed.forEach(mutate);
+    assert.throws(() => validator.validateV4Production(changed, split, pinned), /digest mismatch/);
+  }
+  assert.throws(() => validator.validateV4Production(fresh, split, { ...pinned, cohort: 'unreviewed' }), /digest mismatch/);
+});
+
 test('the mailbox guard tool requires a separate exact read-only config check', async () => {
   const cfg = { name: 'validate_recorded_mailbox', pre_tool_speech: 'off', assignments: [{ value_path: 'decision' }] };
   const expected = { toolId: 'tool_syntheticguard', configHash: digest(cfg) };

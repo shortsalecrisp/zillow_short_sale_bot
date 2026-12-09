@@ -4,6 +4,31 @@ Current production script revision is r36. The owner ended the 50/50 experiment 
 and selected v4 Turbo for all new conversations. This is an owner decision, not a proven
 statistical winner. Earlier releases and the closed comparison remain historical and are never pooled.
 
+## December 8: Exact ElevenLabs readback compatibility
+
+The branch-head and explicit-version GETs returned the same pinned r36 versions and workflow.
+Three echoed defaults caused the strict shared and protected-platform hashes to fail. The mailbox
+production readback profile reconciles only these exact own-property paths and whole JSON values:
+
+- `conversation_config.agent.subagent_config`: exactly `{ "agents": [], "self_subagent": null,
+  "dynamic_subagent": null, "pre_tool_speech": "off" }`.
+- `conversation_config.agent.prompt.built_in_tools.run_code`: `null`.
+- `platform_settings.workspace_overrides.webhooks.audio_as_url`: `false`.
+
+This is GET-only normalization on a clone. It reproduces the original fingerprints without
+rewriting a provider setting, moving a release boundary, or weakening a voice or transfer gate.
+Unknown fields, configured values, unexpected siblings inside the subagent object, and alternate
+paths remain visible to the original digest. The verifier records which exact defaults were
+reconciled and separately identifies workflow, shared-body, protected platform, phone, WhatsApp,
+and procedure mismatches. Both exact branch identities, versions, direct normalized parity and
+complete native 0/100 allocation are still required. The availability and mailbox tools still
+use separate exact GET checks.
+
+For future API shape changes, compare both exact version GETs against the accepted release
+fingerprints and save a redacted path/value-shape diagnostic. Reconcile only a reviewed default
+that reproduces the original hashes, and add negative tests for configured and misplaced variants.
+Never replace the expected hashes with live hashes or automatically ignore unknown fields.
+
 ## December 7: R36 mailbox and quiet transfer check
 
 Both provider branches were independently read back before the boundary

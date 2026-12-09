@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
 export const R26_COMPARISON = {
   cohort: 'maya_uniform_lead_conversion_20261124_r26',
@@ -117,6 +118,11 @@ export const R36_PRODUCTION = {
   endedAt: null,
   sharedHash: 'dc8c40dea9ff563d7a81e50c52dc2dee390444e6f4d8f6fbe2f5d71559e8a288',
   workflowHash: '0362c95489d3ef9c7705db58159eb099489407173f20f7065da0182d16bedfe3',
+  protectedResourceHashes: {
+    phone_numbers: 'e236dee7f0695e1ad70ccc2a2e6ff1dc12c46f6f742c84f5bd3c8bbe594fa185',
+    whatsapp_accounts: '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+    procedures: '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a',
+  },
   arms: [
     {...R35_PRODUCTION.arms[0],versionId:'agtvrsn_1801m99qe021env8r0e2n0c3m0ga'},
     {...R35_PRODUCTION.arms[1],versionId:'agtvrsn_2901m99qe3b8ehgs5rxppjray89e'},
@@ -368,14 +374,46 @@ function normalizeR35PlatformDefaults(settings) {
   return settings;
 }
 
-export function comparisonV4MailboxReleaseBody(agent) {
+// Whole-value guards: only the exact default at its exact own-property path is
+// equivalent to absence. Matched paths can be recorded without exposing values.
+const mailboxBodyReadbackDefaults = [
+  [['conversation_config', 'agent', 'subagent_config'],
+    { agents: [], self_subagent: null, dynamic_subagent: null, pre_tool_speech: 'off' }],
+  [['conversation_config', 'agent', 'prompt', 'built_in_tools', 'run_code'], null],
+];
+const mailboxPlatformReadbackDefaults = [
+  [['workspace_overrides', 'webhooks', 'audio_as_url'], false],
+];
+
+function omitExactReadbackDefaults(root, rules, matched, prefix = '') {
+  for (const [segments, expected] of rules) {
+    let parent = root;
+    for (const key of segments.slice(0, -1)) {
+      parent = isObject(parent) && Object.hasOwn(parent, key) ? parent[key] : undefined;
+    }
+    const key = segments.at(-1);
+    if (!isObject(parent) || !Object.hasOwn(parent, key)) continue;
+    if (!isDeepStrictEqual(canonical(parent[key]), canonical(expected))) continue;
+    delete parent[key];
+    matched?.push(prefix + segments.join('.'));
+  }
+}
+
+export function comparisonV4MailboxReleaseBody(agent, { matched } = {}) {
   const body = comparisonBody(agent);
   normalizeR35BodyDefaults(body);
+  omitExactReadbackDefaults(body, mailboxBodyReadbackDefaults, matched);
   return body;
 }
 
-export function comparisonV4MailboxReleasePlatform(settings) {
-  return normalizeR35PlatformDefaults(withoutNullLauncherStyles(settings));
+function normalizeMailboxPlatformDefaults(settings, matched) {
+  normalizeR35PlatformDefaults(settings);
+  omitExactReadbackDefaults(settings, mailboxPlatformReadbackDefaults, matched, 'platform_settings.');
+  return settings;
+}
+
+export function comparisonV4MailboxReleasePlatform(settings, { matched } = {}) {
+  return normalizeMailboxPlatformDefaults(withoutNullLauncherStyles(settings), matched);
 }
 
 function validatePinnedAllocation(agents, allocation, expected, percentages) {
@@ -397,24 +435,33 @@ function validatePinnedAllocation(agents, allocation, expected, percentages) {
     assert.ok(results.some(branch => branch.id === arm.branchId && !branch.is_archived
       && branch.current_live_percentage === percentages[index]),
       `${arm.name}: exact ${percentages.join('/')} live traffic required`);
-    const body = usesMailboxReadbackDefaults ? comparisonV4MailboxReleaseBody(agent) : comparisonBody(agent);
+    const reconciledResponseDefaults = [];
+    const body = usesMailboxReadbackDefaults ? comparisonV4MailboxReleaseBody(agent, { matched: reconciledResponseDefaults }) : comparisonBody(agent);
     bodies.push(body);
-    assert.equal(digest(body), expected.sharedHash, `${arm.name}: shared configuration digest mismatch`);
-    assert.equal(digest(body.workflow), expected.workflowHash, `${arm.name}: workflow digest mismatch`);
+    const sharedHash = digest(body), workflowHash = digest(body.workflow);
+    assert.equal(workflowHash, expected.workflowHash, `${arm.name}: shared configuration digest mismatch (workflow digest mismatch)`);
+    assert.equal(sharedHash, expected.sharedHash, `${arm.name}: shared configuration digest mismatch`);
+    let protectedPlatformHash;
     if (expected.protectedPlatformHash) {
-      const platform = usesMailboxReadbackDefaults ? comparisonV4MailboxReleasePlatform(agent.platform_settings) : withoutNullLauncherStyles(agent.platform_settings);
-      assert.equal(digest(platform), expected.protectedPlatformHash,
+      const platform = usesMailboxReadbackDefaults ? comparisonV4MailboxReleasePlatform(agent.platform_settings, { matched: reconciledResponseDefaults }) : withoutNullLauncherStyles(agent.platform_settings);
+      protectedPlatformHash = digest(platform);
+      assert.equal(protectedPlatformHash, expected.protectedPlatformHash,
         `${arm.name}: protected platform digest mismatch`);
     }
+    for (const [key, hash] of Object.entries(expected.protectedResourceHashes ?? {})) {
+      assert.equal(digest(agent[key] ?? null), hash, `${arm.name}: ${key} protected digest mismatch`);
+    }
     return { name: arm.name, branchId: agent.branch_id, versionId: agent.version_id,
-      ttsModel: arm.ttsModel, trafficPercent: percentages[index], sharedHash: digest(body), workflowHash: digest(body.workflow) };
+      ttsModel: arm.ttsModel, trafficPercent: percentages[index], sharedHash, workflowHash,
+      ...(protectedPlatformHash && { protectedPlatformHash }),
+      ...(usesMailboxReadbackDefaults && { reconciledResponseDefaults }) };
   });
   assert.deepEqual(canonical(bodies[0]), canonical(bodies[1]), 'Normalized bodies must be directly identical');
   for (const key of ['platform_settings', 'phone_numbers', 'whatsapp_accounts', 'procedures']) {
     const normalized = agents.map(agent => {
       if (key !== 'platform_settings') return agent[key] ?? null;
       const platform = comparisonPlatformSettings(agent[key] ?? null);
-      return usesMailboxReadbackDefaults ? normalizeR35PlatformDefaults(platform) : platform;
+      return usesMailboxReadbackDefaults ? normalizeMailboxPlatformDefaults(platform) : platform;
     });
     assert.equal(digest(normalized[0]), digest(normalized[1]), `${key}: protected arm mismatch`);
   }
