@@ -1,6 +1,6 @@
 import type { CallMetadata } from "../types";
 import { isOfficeCallRoutingGreeting, isOrganizationServiceGreeting, matchesReviewedFirstName } from "./elevenLabsContactIdentity";
-import { hasScreeningMailboxHandoff, hasTerminalCarrierUnavailable, hasTerminalGoogleCallAssistUnavailable, hasTerminalRecordedMailbox, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedRecordedMailboxGreeting, isRepeatedPhoneMenuFragment, isScreeningNameEcho } from "./elevenLabsRecordingState";
+import { completedMailboxGreetings, hasScreeningMailboxHandoff, hasTerminalCarrierUnavailable, hasTerminalGoogleCallAssistUnavailable, hasTerminalRecordedMailbox, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedRecordedMailboxGreeting, isRepeatedPhoneMenuFragment, isScreeningNameEcho } from "./elevenLabsRecordingState";
 import {
   getLiveTransferAvailabilityEvidence,
   hasCallbackOrLaterSignal,
@@ -190,6 +190,7 @@ function classifyContact(transcript: PerformanceTranscriptItem[], fullName: stri
       targetAgentAnswered: false, category: terminalAutomation, gatekeeper: false, automation: [terminalAutomation] };
   }
 
+  const mailboxIndexes = new Set([...completedMailboxGreetings(transcript).values()].flatMap(greeting => greeting.indexes));
   const flush = (beforeAutomation: boolean) => {
     // A greeting split from the rest of a recording is not a human pickup.
     if (!beforeAutomation || hasContextualHumanTurn) pending.forEach((index) => humanIndexes.add(index));
@@ -208,7 +209,8 @@ function classifyContact(transcript: PerformanceTranscriptItem[], fullName: stri
     const text = normalizeText(item.message);
     const earlierMessages = transcript.slice(0, index)
       .filter(item => item.role === "user" && typeof item.message === "string").map(item => item.message!);
-    const automatedType = inAutomation && automation.has("screening") && isScreeningNameEcho(text) ? "screening" :
+    const automatedType = mailboxIndexes.has(index) ? "voicemail" :
+      inAutomation && automation.has("screening") && isScreeningNameEcho(text) ? "screening" :
       isRepeatedPhoneMenuFragment(text, earlierMessages) ? "ivr" : automatedContactType(text);
     if (automatedType) {
       flush(true);

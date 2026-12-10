@@ -2,9 +2,10 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { matchesReviewedFirstName } from "./elevenLabsContactIdentity";
 import { looksLikeCallEndingRequest, looksLikeDoNotCall } from "./elevenLabsDoNotCall";
 import {
-  hasReciprocalListingConversation, hasTerminalCarrierUnavailable, hasTerminalGoogleCallAssistUnavailable,
+  completedMailboxGreetings, hasReciprocalListingConversation, hasTerminalCarrierUnavailable, hasTerminalGoogleCallAssistUnavailable,
+  hasTerminalMailboxDeliveryFailure,
   hasTerminalScreeningMailbox, hasTerminalVoicemailManagementMenu, isCompletedRecordedMailboxGreeting,
-  isCarrierMailboxRecordingRejected, isCarrierMailboxUnavailableNotice, isRecordedNoVoicemailGreeting,
+  isCarrierMailboxUnavailableNotice, isRecordedNoVoicemailGreeting,
   isRecordedTextOnlyGreeting, isRecordingTimerEvent,
 } from "./elevenLabsRecordingState";
 import { readProviderConversationHistory } from "./elevenLabsTerminalPermission";
@@ -60,9 +61,9 @@ function receiptIdentity(conversationId: string, attempt: number, messages: stri
   return `${conversationId}:${attempt}:${fingerprint}`;
 }
 
-function callerWords(entries: NonNullable<ReturnType<typeof readProviderConversationHistory>>): string[] {
-  return entries.filter(entry => entry.role === "user" && /[\p{L}\p{N}]/u.test(entry.message ?? "") &&
-    !isRecordingTimerEvent(entry.message ?? "")).map(entry => normalize(entry.message!));
+function callerTurns(entries: NonNullable<ReturnType<typeof readProviderConversationHistory>>) {
+  return entries.flatMap(({ role, message }, index) => role === "user" && message && /[\p{L}\p{N}]/u.test(message) &&
+    !isRecordingTimerEvent(message) ? [{ index, text: normalize(message) }] : []);
 }
 
 // A tool-dispatch node waits; it never speaks or returns delivery permission.
@@ -73,7 +74,8 @@ export function getMailboxQuietWaitMs(value: unknown, secret: string, now = Date
       !/^conv_[a-z0-9]+$/i.test(input.conversation_id) || ![1, "1"].includes(input.attempt as number | string)) return null;
   const entries = readProviderConversationHistory(input.history);
   if (!entries) return null;
-  const started = verifyWaitToken(input.wait_token, receiptIdentity(input.conversation_id, 1, callerWords(entries)), secret);
+  const messages = callerTurns(entries).map(turn => turn.text);
+  const started = verifyWaitToken(input.wait_token, receiptIdentity(input.conversation_id, 1, messages), secret);
   if (started === null || started > now || now - started > 60_000) return null;
   return Math.max(0, MAILBOX_SETTLE_MS - (now - started));
 }
@@ -89,7 +91,8 @@ export function assessElevenLabsMailboxPermission(value: unknown, secret: string
   if (!attempt) return answer("hold");
   if (hasReciprocalListingConversation(entries)) return answer("live");
 
-  const messages = callerWords(entries);
+  const turns = callerTurns(entries);
+  const messages = turns.map(turn => turn.text);
   const latest = messages.at(-1) ?? "";
   if (!latest) return answer("hold");
   if (messages.some(text => looksLikeDoNotCall(text) || looksLikeCallEndingRequest(text))) return answer("live");
@@ -99,12 +102,14 @@ export function assessElevenLabsMailboxPermission(value: unknown, secret: string
   const prior = messages.at(-2) ?? "";
   const repeatedMenu = END_PUNCTUATION.test(latest) && MENU.test(latest) &&
     END_PUNCTUATION.test(prior) && MENU.test(prior) && menuKey(prior) === menuKey(latest);
+  const greetings = completedMailboxGreetings(entries, text => isCompletedRecordedMailboxGreeting(text) || completeInvitation(text));
+  const latestGreeting = greetings.get(turns.at(-1)?.index ?? -1)?.text ?? latest;
   if (repeatedMenu || hasTerminalVoicemailManagementMenu(entries) || hasTerminalCarrierUnavailable(entries) || hasTerminalScreeningMailbox(entries) ||
-    hasTerminalGoogleCallAssistUnavailable(entries) || isRecordedNoVoicemailGreeting(latest) || isRecordedTextOnlyGreeting(latest) ||
-    isCarrierMailboxUnavailableNotice(latest) || isCarrierMailboxRecordingRejected(latest)) return answer("exit");
+    hasTerminalGoogleCallAssistUnavailable(entries) || isRecordedNoVoicemailGreeting(latestGreeting) || isRecordedTextOnlyGreeting(latestGreeting) ||
+    isCarrierMailboxUnavailableNotice(latestGreeting) || hasTerminalMailboxDeliveryFailure(entries, false)) return answer("exit");
 
-  const ready = END_PUNCTUATION.test(latest) && READY.test(latest);
-  const ordinary = completeInvitation(latest);
+  const ready = latestGreeting === latest && END_PUNCTUATION.test(latest) && READY.test(latest);
+  const ordinary = completeInvitation(latestGreeting);
   if (!ordinary && !ready) {
     if (/\?|\b(?:hello|hi|speaking|go ahead|send (?:me|us)|call (?:me|us) back)\b/.test(latest) &&
       !/\b(?:press|dial|hold|record|message|leave|calling|voicemail)\b/.test(latest)) return answer("live");
@@ -114,10 +119,11 @@ export function assessElevenLabsMailboxPermission(value: unknown, secret: string
   // silent second-attempt exit, not for first-attempt delivery on its own.
   if (attempt === 2) return answer("exit");
   const greetingIndex = ready ? messages.length - 2 : messages.length - 1;
-  if (ready && (greetingIndex < 0 || !completeInvitation(messages[greetingIndex]))) return answer("hold");
+  const greeting = ready ? greetings.get(turns[greetingIndex]?.index ?? -1)?.text : latestGreeting;
+  if (ready && (!greeting || !completeInvitation(greeting))) return answer("hold");
   const first = typeof input.first_name === "string" ? normalize(input.first_name).split(" ")[0] ?? "" : "";
   const full = typeof input.full_name === "string" ? normalize(input.full_name) : "";
-  if (isUnrelatedMailbox(messages, greetingIndex, first, full)) return answer("exit");
+  if (isUnrelatedMailbox(messages.map((text, index) => index === greetingIndex ? greeting ?? text : text), greetingIndex, first, full)) return answer("exit");
   if (entries.some(entry => entry.role === "agent" && /\b(?:your listing|bring yoni|join this call now|would help with lender)\b/.test(normalize(entry.message ?? "")))) return answer("hold");
   if (ready) return answer("deliver");
 

@@ -19,7 +19,7 @@ import { buildVoicePerformanceLog } from "./elevenLabsPerformanceLog";
 import { isExplicitServiceRefusalText } from "./elevenLabsServiceRefusal";
 import { hasClearLiveTransferConsent, isMisfiredLiveTransferRequest } from "./elevenLabsTransferConsent";
 import { looksLikeCallEndingRequest, looksLikeDoNotCall } from "./elevenLabsDoNotCall";
-import { hasReciprocalListingConversation, hasScreeningMailboxHandoff, hasTerminalCarrierUnavailable, hasTerminalGoogleCallAssistUnavailable, hasTerminalMailboxDeliveryFailure, hasTerminalRecordedMailbox, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isCompletedRecordedMailboxGreeting, isRecordingOrScreeningArtifact, isRecordingTimerEvent, isScreeningNameEcho } from "./elevenLabsRecordingState";
+import { completedMailboxGreetings, hasReciprocalListingConversation, hasScreeningMailboxHandoff, hasTerminalCarrierUnavailable, hasTerminalGoogleCallAssistUnavailable, hasTerminalMailboxDeliveryFailure, hasTerminalRecordedMailbox, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isCompletedRecordedMailboxGreeting, isRecordingOrScreeningArtifact, isRecordingTimerEvent, isScreeningNameEcho } from "./elevenLabsRecordingState";
 import { requestInfoEmailApproval } from "./requestInfoEmailApproval";
 import { postSheetUpdate, requestVoiceQueueRefill } from "./sheetUpdateClient";
 import { updateVoiceLeadRow } from "./updateVoiceLeadRow";
@@ -1009,7 +1009,11 @@ function liveContactMessages(conversation: ElevenLabsConversation): string[] {
     return [];
   }
 
-  return userMessages(conversation).filter((message) =>
+  const transcript = conversation.transcript ?? [];
+  const mailboxIndexes = new Set([...completedMailboxGreetings(transcript).values()].flatMap(greeting => greeting.indexes));
+  return transcript.flatMap(({ role, message }, index) =>
+    role === "user" && typeof message === "string" && !mailboxIndexes.has(index) ? [message] : [],
+  ).filter((message) =>
     hasMeaningfulSpokenContent(message) &&
     !isRecordingTimerEvent(message) &&
     !isCompletedRecordedMailboxGreeting(message) &&
@@ -1541,7 +1545,7 @@ export function shouldTreatAsWrongListingContact(
 
 export function shouldTreatAsVoicemail(conversation: ElevenLabsConversation): boolean {
   if (hasTerminalRecordedMailbox(conversation.transcript ?? [])) return true;
-  if (userMessages(conversation).some(isCompletedRecordedMailboxGreeting)) {
+  if (completedMailboxGreetings(conversation.transcript ?? []).size > 0) {
     // A later genuine human supersedes the recording, but never erase an actual delivered message.
     if (!isRecordingOrScreeningArtifact(conversation.transcript ?? []) && !usedVoicemailDetectionTool(conversation)) return false;
     return true;
@@ -1687,7 +1691,7 @@ export function getAuthoritativeTerminalCallResult(
   )) return "identity_mismatch_voicemail";
 
   if (hasScreeningMailboxHandoff(transcript) ||
-      (userMessages(conversation).some(isCompletedRecordedMailboxGreeting) && shouldTreatAsVoicemail(conversation)) ||
+      (completedMailboxGreetings(transcript).size > 0 && shouldTreatAsVoicemail(conversation)) ||
       (shouldTreatAsRecordedScreenerTerminal(conversation) && getVoicemailDetectionMessage(conversation) &&
         hasDeliveredVoicemailMessage(conversation))) {
     return callAttemptNumber > 1 ? "voicemail_reached_final_attempt" :

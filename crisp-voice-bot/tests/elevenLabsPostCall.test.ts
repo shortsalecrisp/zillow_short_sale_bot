@@ -228,7 +228,9 @@ test("carrier recording rejection outranks native voicemail success and intended
     agent_metadata:{workflow_node_id:"first_attempt_voicemail"},
     tool_results:[{tool_name:"voicemail_detection",is_error:false,is_blocked:false,result_value:JSON.stringify({result_type:"voicemail_detection_success",status:"success",voicemail_message:"Hi, this is Maya with Crisp Short Sales."})}]};
   for(const transcript of [[greeting, rejected, assistant], [greeting, assistant, rejected],
-    [greeting, assistant, rejected, {role:"user",message:"[skip_turn_wait_elapsed]"}]]) {
+    [greeting, assistant, rejected, {role:"user",message:"[skip_turn_wait_elapsed]"}],
+    [greeting, assistant, rejected, {role:"user", message:"To disconnect, press one. To record your message, press two."},
+      {role:"user", message:"Your message has been sent. Goodbye."}]]) {
     const call = {status:"done",transcript,metadata:{call_duration_secs:48,termination_reason:"voicemail_detection tool was called."}};
     assert.equal(getAuthoritativeTerminalCallResult(call,1),"voicemail_reached");
     assert.equal(getVoicemailOrNoAnswerCallResult(call,1),"voicemail_reached");
@@ -236,6 +238,19 @@ test("carrier recording rejection outranks native voicemail success and intended
   }
   assert.equal(getAuthoritativeTerminalCallResult({status:"done",transcript:[greeting,rejected,
     {role:"user",message:"I'm here. Please do not call me again."}]},1),"do_not_call");
+});
+
+test("split final mailbox is voicemail, but does not erase a later live request", async () => {
+  const { getAuthoritativeTerminalCallResult, shouldTreatAsVoicemail } = await import("../src/lib/elevenLabsPostCall");
+  const transcript = [
+    "Hi, this is Alex Owner. I can't answer your call right now.",
+    "Please leave me a message.",
+    "I will get back to you as soon as possible. Thank you.",
+  ].map(message => ({ role: "user", message }));
+  assert.equal(getAuthoritativeTerminalCallResult({ status: "done", transcript }, 2), "voicemail_reached_final_attempt");
+  assert.equal(shouldTreatAsVoicemail({ status: "done", transcript: [
+    ...transcript, { role: "user", message: "This is Alex. Can you call me back later?" },
+  ] }), false);
 });
 
 test("terminal menu, Google screening and a final service refusal win over provisional labels", async () => {

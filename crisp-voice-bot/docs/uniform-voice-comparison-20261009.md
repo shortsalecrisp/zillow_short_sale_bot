@@ -4,6 +4,19 @@ Current production script revision is r37. The owner ended the 50/50 experiment 
 and selected v4 Turbo for all new conversations. This is an owner decision, not a proven
 statistical winner. Earlier releases and the closed comparison remain historical and are never pooled.
 
+## December 9: R37 backend-only segmented mailbox recognition
+
+The live mailbox guard, final call outcomes, and contact metrics recognize a
+completed recording split across up to four adjacent caller fragments. Joining
+requires a recording-style opening and a complete ending; it stops at spoken
+assistant turns and obvious live interruptions. A carrier rejection remains
+authoritative through a canned voicemail menu or sign-off, but not through a
+later live pickup or separately recorded message.
+
+The signed first-attempt wait, guarded silent second-attempt exit, v4-only
+allocation, exact provider pins and R37 boundary are unchanged. Regression
+fixtures and the authenticated decision endpoint do not prove organic audio.
+
 ## December 9: R37 backend-only mailbox recognition and readback repair
 
 The guard and final classifier share recognition of completed conditional

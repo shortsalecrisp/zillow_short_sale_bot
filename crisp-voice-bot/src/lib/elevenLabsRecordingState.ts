@@ -110,6 +110,50 @@ export function isCompletedRecordedMailboxGreeting(message: string): boolean {
     isCarrierMailboxUnavailableNotice(message) || isCarrierMailboxInvitation(message) || isCompletedPersonalVoicemailGreeting(message);
 }
 
+const MAILBOX_OPENING = /^(?:(?:hi|hello|hey)(?:,? there)?[.!?, ]+)?(?:(?:thanks|thank you)(?: so much)? for calling\b|this is\b|it's\b|you(?:'ve| have) reached\b|your call has been forwarded\b|the google subscriber\b|(?:i'm sorry[,. ]+)?the person (?:you are|you're) trying to reach\b)/;
+const MAILBOX_JOIN_BARRIER = /\?|\.{2,}|\u2026|\b(?:my (?:greeting|recording|voicemail) (?:says|said)|who is this|what(?:'s| is) this about|can you hear me|i(?:'m| am) (?:here|listening|on the line)|please (?:hold|wait)|hold on|(?:call|text|email) me back|(?:don't|do not) (?:call|transfer|connect)|never mind|take me off)\b/;
+const MAILBOX_JOIN_END = /\b(?:thanks|thank you(?: very much)?|thank you for calling|goodbye|bye(?:-bye)?|have a (?:good|great|nice|wonderful|blessed) day|gracias|as soon as (?:possible|i can)|call you back|(?:after|at) the (?:tone|beep)|you may hang up|(?:set up|initialized)(?: yet)?|accept (?:any )?messages|full)[.!]$/;
+
+export function completedMailboxGreetings(
+  transcript: readonly RecordingStateTranscriptItem[],
+  matches = isCompletedRecordedMailboxGreeting,
+): Map<number, { text: string; indexes: number[] }> {
+  const completed = new Map<number, { text: string; indexes: number[] }>();
+  let parts: { index: number; text: string }[] = [];
+  transcript.forEach((turn, index) => {
+    const text = normalizeText(turn.message ?? "");
+    if (turn.role !== "user") {
+      if (/[\p{L}\p{N}]/u.test(text)) parts = [];
+      return;
+    }
+    if (!/[\p{L}\p{N}]/u.test(text) || isRecordingTimerEvent(text)) return;
+    const single = matches(text);
+    if (MAILBOX_JOIN_BARRIER.test(text) || /^(?:hi|hello|hey|yes|yeah|no|nope|go ahead|speaking)[.! ]*$/.test(text)) {
+      if (single) completed.set(index, { text, indexes: [index] });
+      parts = [];
+      return;
+    }
+    parts = [...parts.slice(-3), { index, text }];
+    if (MAILBOX_JOIN_END.test(text)) {
+      // Do not stitch separate speakers or an unanchored invitation together.
+      for (let start = parts.length - 2; start >= 0; start -= 1) {
+        if (!MAILBOX_OPENING.test(parts[start].text)) continue;
+        const window = parts.slice(start);
+        const combined = window.map(part => part.text).join(" ");
+        if (combined.length > 1_000 || !matches(combined)) continue;
+        completed.set(index, { text: combined, indexes: window.map(part => part.index) });
+        parts = [];
+        return;
+      }
+    }
+    if (single) {
+      completed.set(index, { text, indexes: [index] });
+      parts = [];
+    }
+  });
+  return completed;
+}
+
 export function isCarrierMailboxUnavailableNotice(message: string): boolean {
   const text = normalizeText(message);
   if (!/[.!]$/.test(text) || /\?|\.{2,}|…|\b(?:if|says|said|your mailbox|i'm here|i am here|speaking now)\b/.test(text)) return false;
@@ -176,7 +220,7 @@ export function hasReciprocalListingConversation(transcript: readonly RecordingS
 
 function isCarrierMailboxInvitation(message: string): boolean {
   const text = normalizeText(message);
-  if (/^(?:your call has been forwarded to (?:an automated (?:voice messaging|voicemail) system|voice ?mail)[.! ]+(?:the person you're trying to reach is not available[.! ]+)?|the google subscriber you have called is not available[.! ]+)(?:(?:at the (?:tone|beep),? please record your message|please leave a message after the (?:tone|beep))[.! ]*)(?:when you have finished recording,? you may hang up[.! ]*)?$/.test(text)) return true;
+  if (/^(?:your call has been forwarded to (?:an automated (?:voice messaging|voicemail) system|voice ?mail)[.! ]+(?:the person you're trying to reach is not available[.! ]+)?|the google subscriber you have called is not available[.! ]+)(?:(?:at the (?:tone|beep),? please record your message|please leave (?:a|your) message (?:at|after) the (?:tone|beep))[.! ]*)(?:when you have finished recording,? you may hang up[.! ]*)?$/.test(text)) return true;
   return /^please leave your message for (?:\+?[\d ()-]{7,}|[a-z][a-z' -]{1,60})[.! ]*$/.test(text) ||
     /^(?:(?:nothing has been recorded[.! ]+)?(?:please )?record your message after the tone|(?:please )?leave your message at the tone)(?:[.! ]*$|[.! ]+(?:simply hang up|press (?:#|pound)|when you have finished recording)\b|[.! ]+press #)/.test(text);
 }
@@ -224,13 +268,29 @@ export function isCompletedPersonalVoicemailGreeting(message: string): boolean {
       ((recordedInvitation && hasAwayContext && hasReturnContext && hasEnding) || (recordedAtTone && recordedSignoff)));
 }
 
-export function hasTerminalMailboxDeliveryFailure(transcript: readonly { role?: string; message?: string | null }[]): boolean {
-  const lastCallerMessage = [...transcript].reverse().find(item =>
-    item.role === "user" && typeof item.message === "string" && /[a-z0-9]/i.test(item.message) && !isRecordingTimerEvent(item.message));
-  const text = normalizeText(lastCallerMessage?.message ?? "");
-  return isCarrierMailboxUnavailableNotice(text) || isCarrierMailboxRecordingRejected(text) ||
-    /\b(?:mailbox|voice ?mail box) (?:is )?(?:currently )?full\b/.test(text) ||
-    /^nothing has been recorded[.! ]*(?:$|record your message after the tone\b)/.test(text);
+const MAILBOX_FAILURE_TAIL = /^(?:(?:to (?:disconnect|record your message|review your message|rerecord your message),? (?:please )?press (?:one|two|three|four|[1-4])|thank you for calling|goodbye|your message has been sent)[.!]+ *)+$/;
+
+export function hasTerminalMailboxDeliveryFailure(
+  transcript: readonly RecordingStateTranscriptItem[], includeReadiness = true,
+): boolean {
+  let tail = false;
+  for (let index = transcript.length - 1; index >= 0; index -= 1) {
+    const turn = transcript[index];
+    const text = normalizeText(turn.message ?? "");
+    if (!/[\p{L}\p{N}]/u.test(text) || isRecordingTimerEvent(text)) continue;
+    if (turn.role !== "user") {
+      // New spoken activity before a subsequent provider confirmation is not
+      // part of the same canned failure sequence.
+      if (tail) return false;
+      continue;
+    }
+    if (isCarrierMailboxUnavailableNotice(text) || isCarrierMailboxRecordingRejected(text)) return true;
+    if (includeReadiness && !tail && (/\b(?:mailbox|voice ?mail box) (?:is )?(?:currently )?full\b/.test(text) ||
+        /^nothing has been recorded[.! ]*(?:$|record your message after the tone\b)/.test(text))) return true;
+    if (!MAILBOX_FAILURE_TAIL.test(text)) return false;
+    tail = true;
+  }
+  return false;
 }
 
 export function hasTerminalRecordedMailbox(transcript: readonly RecordingStateTranscriptItem[]): boolean {
@@ -323,10 +383,13 @@ export function isRecordingOrScreeningArtifact(
   if (hasTerminalRecordedMailbox(transcript)) return true;
   if (hasTerminalScreeningMailbox(transcript)) return true;
   if (isAutomatedMessageTakerConversation(transcript)) return true;
+  const mailbox = completedMailboxGreetings(transcript);
   const messages = transcript
-    .filter((item) => item.role === "user" && typeof item.message === "string")
-    .map((item) => item.message!.trim())
-    .filter(message => message && !isRecordingTimerEvent(message));
+    .flatMap((item, index) => {
+      const message = item.role === "user" ? item.message?.trim() : undefined;
+      if (!message || isRecordingTimerEvent(message)) return [];
+      return [mailbox.get(index)?.text ?? message];
+    });
   const combined = normalizeText(`${summary} ${messages.join(" ")}`);
   const hasGoogleCallAssist = /\bcall assist by google\b/.test(combined);
   const hasAutomationSignal =

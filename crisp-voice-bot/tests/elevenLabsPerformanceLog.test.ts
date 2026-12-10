@@ -55,6 +55,11 @@ test("no-voicemail recording is automated evidence, while a later live agent sti
   assert.equal(recorded.contactEvidence.humanAnswered, false);
   assert.equal(recorded.contactEvidence.reviewBucket, "voicemail");
   assert.equal(recorded.flags.callbackRequested, false);
+  const split = parse(["Hi, this is Jana. I can't answer your call right now.", "Please leave me a message.",
+    "I will call you back. Thank you."].map(message => ({ role: "user", message })));
+  assert.equal(split.contactEvidence.humanAnswered, false);
+  assert.equal(split.contactEvidence.reviewBucket, "voicemail");
+  assert.equal(split.flags.callbackRequested, false);
   const live = parse([{ role: "user", message: greeting }, { role: "user", message: "This is Jana, the listing agent. What is this about?" }], "call_received_agent_hung_up");
   assert.equal(live.contactEvidence.targetAgentAnswered, true);
 });

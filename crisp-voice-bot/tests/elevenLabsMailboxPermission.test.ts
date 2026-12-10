@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assessElevenLabsMailboxPermission, getMailboxQuietWaitMs } from "../src/lib/elevenLabsMailboxPermission";
-import { isRecordingOrScreeningArtifact } from "../src/lib/elevenLabsRecordingState";
+import { hasTerminalMailboxDeliveryFailure, isRecordingOrScreeningArtifact } from "../src/lib/elevenLabsRecordingState";
 
 const secret = "synthetic-mailbox-test";
 const time = 1_800_000_000_000;
@@ -126,4 +126,49 @@ test("new live interruption or opt-out takes precedence over every previous reco
   }
   assert.equal(run([mailbox], { history: '{"entries":[]}' }).ok, false);
   assert.equal(run([mailbox], { first_name: "Alex", attempt: "attempt one" }).decision, "hold");
+});
+
+test("complete greeting fragments preserve silence, wait receipts, and the first-attempt limit", () => {
+  const opening = "Hi, this is Alex Owner. I can't answer your call right now.";
+  const invitation = "Please leave me a message.";
+  const end = "I will get back to you as soon as possible. Thank you.";
+  for (const messages of [[opening, invitation + " " + end], [opening, invitation, end],
+    [opening, invitation, "[skip_turn_wait_elapsed]", end]]) {
+    const result = run(messages);
+    assert.equal(result.decision, "settle");
+    assert.equal(run(messages, { wait_token: result.wait_token }, time + 10_000).decision, "deliver");
+    assert.equal(run(messages, { attempt: 2 }).decision, "exit");
+    assert.equal(run([...messages, "Please call me back."], { wait_token: result.wait_token }, time + 10_000).decision, "live");
+    assert.equal(run([...messages, carrier]).decision, "deliver");
+    assert.equal(run(messages, { first_name: "Brenda", full_name: "Brenda Example" }).decision, "exit");
+  }
+  assert.equal(run([opening, invitation, "I will get back to you..."], { attempt: 2 }).decision, "hold");
+  assert.equal(run([opening, invitation, "Hello.", end]).decision, "hold");
+  assert.equal(run([opening, invitation, end], { history: JSON.stringify({
+    "x-elevenlabs-history": true, entries: [
+      { role: "user", message: opening }, { role: "agent", message: "Is Oak Street your listing?" },
+      { role: "user", message: invitation }, { role: "user", message: end },
+    ],
+  }) }).decision, "hold");
+  assert.equal(run([opening, invitation, "Please take me off your call list.", end]).decision, "live");
+  assert.equal(run([opening, "Please don't leave a voicemail. Send me a text instead. Goodbye."]).decision, "exit");
+  const forwarded = ["Your call has been forwarded to voicemail.", "Please leave your message at the tone."];
+  assert.equal(run(forwarded).decision, "settle");
+  assert.equal(run(forwarded, { attempt: 2 }).decision, "exit");
+});
+
+test("canned carrier aftermath cannot undo a failed recording or hide a later human", () => {
+  const messages = [
+    "We didn't get your message because you were not speaking.",
+    "To disconnect, press one. To record your message, press two.",
+    "Your message has been sent. Goodbye.",
+  ];
+  const entries = (words: string[]) => words.map(message => ({ role: "user", message }));
+  assert.equal(hasTerminalMailboxDeliveryFailure(entries(messages)), true);
+  assert.equal(run(messages).decision, "exit");
+  assert.equal(run(messages, { attempt: 2 }).decision, "exit");
+  assert.equal(hasTerminalMailboxDeliveryFailure(entries([...messages, "Can you call me back?"])), false);
+  assert.equal(run([...messages, "Can you call me back?"]).decision, "live");
+  assert.equal(hasTerminalMailboxDeliveryFailure([...entries(messages.slice(0, -1)),
+    { role: "agent", message: "This is a separately recorded message." }, ...entries(messages.slice(-1))]), false);
 });
