@@ -658,6 +658,26 @@ test("greeting-only pickup is apparent human without invented target identity or
   assert.equal(result.flags.agentRespondedAfterReason, false);
 });
 
+test("Cathy and Kathy count as the same stated first name only for target pickup metrics", async () => {
+  const cases = [
+    { fullName: "Cathy Bonham", greeting: "This is Kathy.", bucket: "target_live", target: true },
+    { fullName: "Kathy Example", greeting: "This is Cathy.", bucket: "target_live", target: true },
+    { fullName: "Cathy Bonham", greeting: "This is Katie.", bucket: "apparent_human", target: null },
+    { fullName: "Cathy Bonham", greeting: "This is Kathy from the office. How can I help?", bucket: "human_gatekeeper", target: false },
+    { fullName: "Cathy Bonham", greeting: "This is Kathy. Please leave a message after the tone.", bucket: "voicemail", target: false },
+  ];
+
+  for (const { fullName, greeting, bucket, target } of cases) {
+    const result = await measurementLog({ metadata: { fullName }, conversation: { transcript: [
+      { role: "user", message: greeting },
+      { role: "agent", message: "Hi, this is Maya with Crisp Short Sales. Is Fourteen Eleven East Florida your..." },
+    ] } });
+    assert.equal(result.contactEvidence.reviewBucket, bucket, greeting);
+    assert.equal(result.contactEvidence.targetAgentAnswered, target, greeting);
+    assert.equal(result.flags.agentRespondedAfterOpeningQuestion, false, greeting);
+  }
+});
+
 test("missing transcript and unresolved speech remain unknown even when provider reports success", async () => {
   for (const transcript of [undefined, [], [{ role: "user", message: "..." }], [{ role: "user", message: "Mm." }]]) {
     const result = await measurementLog({ conversation: { analysis: { call_successful: "success" }, transcript } });

@@ -233,6 +233,10 @@ function classifyContact(transcript: PerformanceTranscriptItem[], fullName: stri
     );
     const nameOnly = bareText === normalizeText(fullName) || bareText === expectedFirstName;
     const nameMatches = matchesReviewedFirstName(identity, expectedFirstName);
+    // This spelling pair is reviewed for live pickup measurement only.
+    const cathyKathyPickup = namedPickup &&
+      ((identity === "kathy" && expectedFirstName === "cathy") ||
+       (identity === "cathy" && expectedFirstName === "kathy"));
     const targetIdentity = nameMatches || Boolean(expectedFirstName && nameOnly);
     const explicitRole = /\bi(?: am|'m) (?:the )?(?:listing agent|agent of record)\b/.test(text);
     const explicitAdmin = /\b(?:i(?: am|'m)|this is) (?:his |her |their |the |an? )?(?:admin(?:istrative)?(?: assistant)?|assistant|receptionist|transaction coordinator)\b/.test(text) ||
@@ -278,7 +282,8 @@ function classifyContact(transcript: PerformanceTranscriptItem[], fullName: stri
       (officeGreeting && /\bhow (?:can|may) (?:i|we) help\b/.test(text));
     if (newLiveIdentity || contextual || ambiguousListingAnswer) inAutomation = false;
     if (explicitAdmin || differentOfficeSpeaker || differentNamedAgent || organizationServiceGreeting) gatekeeperIndexes.add(index);
-    if (explicitRole || identityAnswer || contextualListingAnswer || targetIdentity) targetIndexes.add(index);
+    if (explicitRole || identityAnswer || contextualListingAnswer || targetIdentity ||
+        (cathyKathyPickup && !gatekeeperIndexes.has(index))) targetIndexes.add(index);
   }
   flush(false);
 
