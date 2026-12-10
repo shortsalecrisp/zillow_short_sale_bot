@@ -4,13 +4,13 @@ import { looksLikeCallEndingRequest, looksLikeDoNotCall } from "./elevenLabsDoNo
 import {
   hasReciprocalListingConversation, hasTerminalCarrierUnavailable, hasTerminalGoogleCallAssistUnavailable,
   hasTerminalScreeningMailbox, hasTerminalVoicemailManagementMenu, isCompletedRecordedMailboxGreeting,
-  isRecordedNoVoicemailGreeting, isRecordedTextOnlyGreeting, isRecordingTimerEvent,
+  isCarrierMailboxRecordingRejected, isCarrierMailboxUnavailableNotice, isRecordedNoVoicemailGreeting,
+  isRecordedTextOnlyGreeting, isRecordingTimerEvent,
 } from "./elevenLabsRecordingState";
 import { readProviderConversationHistory } from "./elevenLabsTerminalPermission";
 
 export const MAILBOX_SETTLE_MS = 10_000;
 const END_PUNCTUATION = /[.!]$/;
-const NO_MESSAGE = /\b(?:(?:mailbox|voice ?mail box) (?:is )?(?:currently )?full|(?:mailbox|voice ?mail box) (?:has not|hasn't) been set up|(?:mailbox|voice ?mail box) (?:cannot|can't) accept (?:any )?messages)\b/;
 const READY = /^(?:(?:nothing has been recorded[.! ]+|(?:we have |the system has )?not detected a message[.! ]+))?(?:please )?(?:(?:record|start recording) your message after the (?:tone|beep)|(?:start recording|record) after the (?:tone|beep)|leave your message at the (?:tone|beep))\b(?:[.! ]*$|[.! ]+(?:simply hang up|press (?:#|pound)|when you have finished recording)\b)/;
 const MENU = /^(?:(?:hi|hello)[.! ]+)?(?:thank you for calling[.! ]+)?(?:to speak (?:to|with) (?:a|an|our) [a-z -]{2,50},? )?(?:please )?(?:press|dial) (?:one|two|three|four|five|six|seven|eight|nine|zero|[0-9])[.! ]*$/;
 
@@ -101,7 +101,7 @@ export function assessElevenLabsMailboxPermission(value: unknown, secret: string
     END_PUNCTUATION.test(prior) && MENU.test(prior) && menuKey(prior) === menuKey(latest);
   if (repeatedMenu || hasTerminalVoicemailManagementMenu(entries) || hasTerminalCarrierUnavailable(entries) || hasTerminalScreeningMailbox(entries) ||
     hasTerminalGoogleCallAssistUnavailable(entries) || isRecordedNoVoicemailGreeting(latest) || isRecordedTextOnlyGreeting(latest) ||
-    (END_PUNCTUATION.test(latest) && NO_MESSAGE.test(latest) && !latest.includes("?") && !/\b(?:if|says|said|your mailbox)\b/.test(latest))) return answer("exit");
+    isCarrierMailboxUnavailableNotice(latest) || isCarrierMailboxRecordingRejected(latest)) return answer("exit");
 
   const ready = END_PUNCTUATION.test(latest) && READY.test(latest);
   const ordinary = completeInvitation(latest);

@@ -4,6 +4,24 @@ Current production script revision is r37. The owner ended the 50/50 experiment 
 and selected v4 Turbo for all new conversations. This is an owner decision, not a proven
 statistical winner. Earlier releases and the closed comparison remain historical and are never pooled.
 
+## December 9: R37 backend-only mailbox recognition and readback repair
+
+The guard and final classifier share recognition of completed conditional
+record-at-tone invitations, unconfigured/disabled carrier mailboxes, and the
+carrier's explicit recording rejection. A completed second-attempt mailbox
+exits without a message. An explicit terminal recording rejection defeats
+generic native voicemail success or intended assistant text; delivery remains
+unconfirmed. Clipped greetings and superseding live contact retain their guards.
+The existing interruptible speech-free wait, permissions, branch versions,
+model allocation and release boundary are unchanged.
+
+The only added GET reconciliations are an own boolean `false` at
+`platform_settings.privacy.conversation_history_redaction.redact_monitoring_events`
+and an own boolean `false` at
+`platform_settings.workspace_overrides.webhooks.lite_payload`. Both live exact
+branches reproduce the original pinned platform digest; no provider setting is
+changed. Active, malformed, misplaced and unexpected values still fail closed.
+
 ## December 8: R37 speech-free mailbox wait
 
 R37 starts at the independent final readback boundary `2026-12-09T03:06:10.826Z`

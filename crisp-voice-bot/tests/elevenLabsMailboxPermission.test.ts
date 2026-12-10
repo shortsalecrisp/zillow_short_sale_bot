@@ -63,6 +63,27 @@ test("completed carrier, personal and screening mailboxes end attempt two withou
   assert.equal(run([...screener, "Can you call me back?"], { attempt: 2 }).decision, "live");
 });
 
+test("completed conditional tone invitation, unavailable mailbox and rejected recording get distinct decisions", () => {
+  const tone = "Hi, this is Alex Owner. Thank you for calling. I'm with clients, so if you'd like to leave a message, please do so at the tone, or you can call my main office. Thank you very much and have a great day. Bye-bye.";
+  const unconfigured = "I'm sorry. The person you are trying to reach has a voicemail box that has not been set up yet. Please try your call again later. Goodbye.";
+  const rejected = "We didn't get your message either because you were not speaking or because of a bad connection";
+  assert.equal(run([tone]).decision, "settle");
+  assert.equal(run([tone], {attempt:2}).decision, "exit");
+  for (const notice of [unconfigured, rejected, rejected + ". To disconnect, press one. To record your message, press two."]) {
+    assert.equal(run([tone, notice]).decision, "exit");
+    assert.equal(run([notice], {attempt:2}).decision, "exit");
+    assert.equal(run([notice, "Can you call me back?"], {attempt:2}).decision, "live");
+    assert.equal(run([notice, "Please hold."], {attempt:2}).decision, "live");
+  }
+  for (const text of ["Please tell me: my voicemail box has not been set up yet.",
+    "The person you are trying to reach has a voicemail box that has not...",
+    "Hi, this is Alex Owner. If you'd like to leave a message, please do so at the tone...",
+    "We didn't get your message either because you were not...",
+    "Is it because we didn't get your message because of a bad connection?"]) {
+    assert.notEqual(run([text], {attempt:2}).decision, "exit", text);
+  }
+});
+
 test("carrier readiness is an exception only immediately after a completed, relevant invitation", () => {
   assert.equal(run([office]).decision, "settle");
   assert.equal(run([office, carrier]).decision, "deliver");

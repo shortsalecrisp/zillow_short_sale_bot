@@ -107,7 +107,24 @@ export function isRecordedTextOnlyGreeting(message: string): boolean {
 
 export function isCompletedRecordedMailboxGreeting(message: string): boolean {
   return isRecordedNoVoicemailGreeting(message) || isRecordedTextOnlyGreeting(message) ||
-    isCarrierMailboxInvitation(message) || isCompletedPersonalVoicemailGreeting(message);
+    isCarrierMailboxUnavailableNotice(message) || isCarrierMailboxInvitation(message) || isCompletedPersonalVoicemailGreeting(message);
+}
+
+export function isCarrierMailboxUnavailableNotice(message: string): boolean {
+  const text = normalizeText(message);
+  if (!/[.!]$/.test(text) || /\?|\.{2,}|…|\b(?:if|says|said|your mailbox|i'm here|i am here|speaking now)\b/.test(text)) return false;
+  // A carrier may use "box that has not been set up" rather than a direct
+  // subject/verb. Require a service announcement, not a caller's report.
+  const mailbox = "(?:voice ?mail box|mailbox)";
+  const unavailable = "(?:(?:has not|hasn't) been (?:set up|initialized)(?: yet)?|(?:is not|isn't) (?:set up|initialized)(?: yet)?|(?:is )?(?:currently )?full|(?:cannot|can't) accept (?:any )?messages)";
+  const notice = new RegExp(`^(?:(?:i'm sorry|sorry)[,. ]+)?(?:(?:(?:this|the) )?${mailbox} ${unavailable}|the person (?:you are|you're) trying to reach has a ${mailbox} that ${unavailable})\\b`);
+  return notice.test(text);
+}
+
+export function isCarrierMailboxRecordingRejected(message: string): boolean {
+  const text = normalizeText(message);
+  if (/\?|\.{2,}|…/.test(text)) return false;
+  return /^(?:we (?:didn't|did not) (?:get|receive|record)|we (?:couldn't|could not) (?:hear|record)) your message (?:either )?because (?:you (?:were not|weren't) speaking(?: or because of a bad connection)?|of a bad connection)(?:[.! ]*$|[.! ]+(?:to (?:disconnect|record your message)|please (?:try again|record your message))\b)/.test(text);
 }
 
 export function hasTerminalScreeningMailbox(transcript: readonly RecordingStateTranscriptItem[]): boolean {
@@ -200,15 +217,19 @@ export function isCompletedPersonalVoicemailGreeting(message: string): boolean {
   const compactGreeting = /^(?:hi|hello|hey)[,.! ]+(?:it's|this is) [a-z][a-z'-]+[.! ]+leave a message[.! ]+i(?:'ll| will) call you back[.! ]*$/.test(text);
   const reachedMailbox = /^(?:(?:hi|hello|hey)[.!?, ]+)?you(?:'ve| have) reached\b/.test(text) &&
     /\b(?:please |feel free to )?(?:send me a text or leave me a voicemail|leave me a voicemail or send me a text)\b/.test(text) && hasEnding;
+  const recordedAtTone = /\b(?:leave (?:me |us )?(?:a |your )?(?:(?:brief|detailed|quick) )?(?:message|voicemail)(?: (?:at|after) the (?:tone|beep)|,? please do so (?:at|after) the (?:tone|beep)))\b/.test(text);
+  const recordedSignoff = /\b(?:bye(?:-bye)?|goodbye|thanks for calling|thank you(?: very much)?|have a (?:good|great|nice|wonderful) day)[.! ]*$/.test(text);
   return textOrVoicemail || officeGreeting || standardPersonal || completedReturnGreeting || awayFromPhoneGreeting ||
-    compactGreeting || reachedMailbox || (structuredOpening && recordedInvitation && hasAwayContext && hasReturnContext && hasEnding && !/\.{2,}|…/.test(text));
+    compactGreeting || reachedMailbox || (structuredOpening && !/\.{2,}|…/.test(text) &&
+      ((recordedInvitation && hasAwayContext && hasReturnContext && hasEnding) || (recordedAtTone && recordedSignoff)));
 }
 
 export function hasTerminalMailboxDeliveryFailure(transcript: readonly { role?: string; message?: string | null }[]): boolean {
   const lastCallerMessage = [...transcript].reverse().find(item =>
-    item.role === "user" && typeof item.message === "string" && /[a-z0-9]/i.test(item.message));
+    item.role === "user" && typeof item.message === "string" && /[a-z0-9]/i.test(item.message) && !isRecordingTimerEvent(item.message));
   const text = normalizeText(lastCallerMessage?.message ?? "");
-  return /\b(?:mailbox|voice ?mail box) (?:is )?(?:currently )?full\b/.test(text) ||
+  return isCarrierMailboxUnavailableNotice(text) || isCarrierMailboxRecordingRejected(text) ||
+    /\b(?:mailbox|voice ?mail box) (?:is )?(?:currently )?full\b/.test(text) ||
     /^nothing has been recorded[.! ]*(?:$|record your message after the tone\b)/.test(text);
 }
 
@@ -241,7 +262,7 @@ function isAutomatedMessage(message: string): boolean {
   const text = normalizeText(message);
 
   return (
-    isCompletedRecordedMailboxGreeting(message) || isClippedScreeningInstruction(message) ||
+    isCompletedRecordedMailboxGreeting(message) || isCarrierMailboxRecordingRejected(message) || isClippedScreeningInstruction(message) ||
     /\b(?:automated (?:system|attendant)|recording|pre-?recorded|call screening|screening service|phone tree|ivr|virtual assistant)\b/.test(
       text,
     ) ||

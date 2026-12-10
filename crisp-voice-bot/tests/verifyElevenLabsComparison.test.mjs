@@ -171,6 +171,27 @@ test('mailbox production accepts only the verified December 8 GET defaults', () 
   assert.throws(() => validator.validateV4Production(fresh, split, { ...pinned, cohort: 'unreviewed' }), /digest mismatch/);
 });
 
+test('only the two disabled r37 privacy and webhook response fields are reconciled', () => {
+  const base = {privacy:{conversation_history_redaction:{enabled:false}},
+    workspace_overrides:{webhooks:{send_audio:true}}};
+  const fresh = structuredClone(base);
+  fresh.privacy.conversation_history_redaction.redact_monitoring_events = false;
+  fresh.workspace_overrides.webhooks.lite_payload = false;
+  const matched = [];
+  assert.deepEqual(validator.comparisonV4MailboxReleasePlatform(fresh,{matched}),base);
+  assert.deepEqual(matched,['platform_settings.privacy.conversation_history_redaction.redact_monitoring_events',
+    'platform_settings.workspace_overrides.webhooks.lite_payload']);
+  assert.equal(fresh.workspace_overrides.webhooks.lite_payload,false);
+  for (const nonDefault of [true,null,0,'false',{},[]]) {
+    const changed = structuredClone(fresh);
+    changed.privacy.conversation_history_redaction.redact_monitoring_events = nonDefault;
+    changed.workspace_overrides.webhooks.lite_payload = nonDefault;
+    assert.deepEqual(validator.comparisonV4MailboxReleasePlatform(changed),changed);
+  }
+  const misplaced = {privacy:{redact_monitoring_events:false},workspace_overrides:{lite_payload:false,webhooks:[]}};
+  assert.deepEqual(validator.comparisonV4MailboxReleasePlatform(misplaced),misplaced);
+});
+
 test('the mailbox guard tool requires a separate exact read-only config check', async () => {
   const cfg = { name: 'validate_recorded_mailbox', pre_tool_speech: 'off', assignments: [{ value_path: 'decision' }] };
   const expected = { toolId: 'tool_syntheticguard', configHash: digest(cfg) };

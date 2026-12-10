@@ -400,6 +400,8 @@ const mailboxBodyReadbackDefaults = [
 const mailboxPlatformReadbackDefaults = [
   [['workspace_overrides', 'webhooks', 'audio_as_url'], false],
   [['overrides', 'conversation_config_override', 'tts', 'gain_db'], false],
+  [['privacy', 'conversation_history_redaction', 'redact_monitoring_events'], false],
+  [['workspace_overrides', 'webhooks', 'lite_payload'], false],
 ];
 
 function omitExactReadbackDefaults(root, rules, matched, prefix = '') {
