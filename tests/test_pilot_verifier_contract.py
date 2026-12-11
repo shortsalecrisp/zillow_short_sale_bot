@@ -226,6 +226,7 @@ class PilotVerifierContractTest(unittest.TestCase):
              mock.patch.object(contract, "owner_row_is_empty", return_value=True), \
              mock.patch.object(contract.pilot, "get_values", return_value=[self.owner_headers()]), \
              mock.patch.object(contract.pilot, "resolve_source_evidence_receipt", return_value="https://example.test/listing"), \
+             mock.patch.object(contract, "require_crisp_active_file_clearance") as clearance, \
              mock.patch.object(contract.pilot, "batch_update_values", side_effect=lambda *args: writes.append(args[2])), \
              mock.patch.object(contract, "delete_owner_row") as delete:
             result = contract.handle("token", "sheet", self.promotion_request(), now=self.now)
@@ -235,6 +236,7 @@ class PilotVerifierContractTest(unittest.TestCase):
         self.assertEqual(result["sends"], 0)
         self.assertEqual([item["range"] for item in writes[0]], ["'Sheet1'!A31:G31", "'Sheet1'!Y31:AB31"])
         self.assertTrue(all("Lead Source Pilot" in item["range"] for item in writes[1]))
+        clearance.assert_called_once_with(self.row, self.promotion_request()["owner"])
         delete.assert_not_called()
 
     def test_promote_owner_rejects_duplicate_phone_and_artifact_tail(self):
@@ -245,8 +247,38 @@ class PilotVerifierContractTest(unittest.TestCase):
                      state="DE", created_at="free-other-owner")
         with self.assertRaisesRegex(ValueError, "existing_phone_owner:30"):
             contract.preappend_checks(1172, self.row, [(30, prior)], request["owner"])
+        prior.update(phone="555-111-0000", email=" Jane@Example.Test ")
+        with self.assertRaisesRegex(ValueError, "existing_email_owner:30"):
+            contract.preappend_checks(1172, self.row, [(30, prior)], request["owner"])
         with self.assertRaisesRegex(ValueError, "no_safe_operational_owner_row"):
             contract.owner_row_number([(8999, prior)])
+
+    def test_crisp_active_file_or_lookup_failure_blocks_all_sheet_writes(self):
+        self.row.update(promotion_status="verifier_held", import_ready="verify", matched_main_row="",
+                        source_url=contract.pilot.safe_source_reference("https://example.test/listing"))
+        before, _, _ = self.promotion_snapshots()
+        for status, data, reason in [
+            (200, {"activeFile": True}, "pilot_existing_crisp_active_file"),
+            (200, {"activeFile": "false"}, "pilot_crisp_active_file_lookup_unavailable"),
+            (503, {}, "pilot_crisp_active_file_lookup_unavailable"),
+        ]:
+            with self.subTest(status=status, data=data), \
+                 mock.patch.dict("os.environ", {
+                     "CRISP_SUPPORT_ACTIVE_FILE_URL": "https://support.example.test/check",
+                     "CRISP_ACTIVE_FILE_LOOKUP_SECRET": "test-secret",
+                 }), \
+                 mock.patch.object(contract.requests, "post", return_value=mock.Mock(
+                     status_code=status, json=mock.Mock(return_value=data),
+                 )) as post, \
+                 mock.patch.object(contract, "snapshot", return_value=before), \
+                 mock.patch.object(contract.pilot, "resolve_source_evidence_receipt", return_value="https://example.test/listing"), \
+                 mock.patch.object(contract.pilot, "batch_update_values") as write:
+                with self.assertRaisesRegex(ValueError, reason):
+                    contract.handle("token", "sheet", self.promotion_request(), now=self.now)
+                write.assert_not_called()
+                self.assertEqual(post.call_args.kwargs["json"]["propertyAddress"], self.row["listing_address"])
+                self.assertEqual(post.call_args.kwargs["json"]["phone"], self.promotion_request()["owner"]["phone"])
+                self.assertFalse(post.call_args.kwargs["allow_redirects"])
 
     def test_owner_confidence_columns_support_named_headers_or_anchored_blanks(self):
         blank_positions = contract.owner_header_positions(self.owner_headers())
@@ -377,6 +409,7 @@ class PilotVerifierContractTest(unittest.TestCase):
              mock.patch.object(contract, "owner_row_is_empty", return_value=True), \
              mock.patch.object(contract.pilot, "get_values", return_value=[self.owner_headers()]), \
              mock.patch.object(contract.pilot, "resolve_source_evidence_receipt", return_value="https://example.test/listing"), \
+             mock.patch.object(contract, "require_crisp_active_file_clearance"), \
              mock.patch.object(contract.pilot, "batch_update_values"), \
              mock.patch.object(contract, "delete_owner_row") as delete:
             with self.assertRaisesRegex(ValueError, "promotion_owner_readback_failed_do_not_send"):

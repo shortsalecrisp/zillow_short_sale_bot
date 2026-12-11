@@ -22,7 +22,12 @@ routine path. Supply:
 - a precise `adjudication_reason`.
 
 The service rereads the Pilot row and the whole current Sheet1, rejects existing
-stable-ID/address or phone ownership, resolves the first row after the highest
+stable-ID/address, normalized phone, or agent-specific email ownership, and
+requires an explicit no-match from Crisp Support's authenticated active-file
+lookup using the verified contact and exact listing address. A match or lookup
+failure keeps the candidate out of Sheet1. These checks apply regardless of
+which provider discovered the listing; a name alone is not a duplicate proof.
+The service resolves the first row after the highest
 real owner below the legacy artifact floor at row 9000, confirms that exact row
 is empty, and writes only the complete A:G owner fields plus Y:AB
 confidence/evidence/stable-ID fields. The caller cannot provide a row number,
