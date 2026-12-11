@@ -6,10 +6,13 @@ caller-computed green flags. Read-only preview is the release verification path.
 from __future__ import annotations
 
 import datetime as dt
+import os
 import re
 import threading
 import urllib.parse
 from zoneinfo import ZoneInfo
+
+import requests
 
 from scripts import free_short_sale_source_pilot as pilot
 from lead_source_exclusions import auction_com_listing_excluded, is_auction_com_identity
@@ -226,7 +229,40 @@ def preappend_checks(pilot_number, pilot_row, main_rows, owner):
     matches = [number for number, row in main_rows if normalized_phone(row.get("phone", "")) == phone]
     if matches:
         raise ValueError(f"existing_phone_owner:{matches[0]}")
+    email = owner["email"].strip().casefold()
+    matches = [number for number, row in main_rows if row.get("email", "").strip().casefold() == email]
+    if matches:
+        raise ValueError(f"existing_email_owner:{matches[0]}")
     return owner_row_number(main_rows)
+
+
+def require_crisp_active_file_clearance(pilot_row, owner):
+    """Require a successful result from the existing read-only Crisp Support lookup."""
+    url = os.getenv("CRISP_SUPPORT_ACTIVE_FILE_URL", "").strip()
+    secret = os.getenv("CRISP_ACTIVE_FILE_LOOKUP_SECRET", "").strip()
+    if not url.startswith("https://") or not secret:
+        raise ValueError("pilot_crisp_active_file_lookup_unavailable")
+    try:
+        timeout = float(os.getenv("CRISP_ACTIVE_FILE_LOOKUP_TIMEOUT_SECONDS", "8"))
+        result = requests.post(
+            url,
+            json={
+                "firstName": owner["agent_name"], "lastName": owner["last_name"],
+                "phone": owner["phone"], "email": owner["email"],
+                "propertyAddress": pilot_row["listing_address"], "propertyCity": pilot_row["city"],
+                "propertyState": pilot_row["state"],
+            },
+            headers={"Authorization": f"Bearer {secret}"},
+            timeout=timeout,
+            allow_redirects=False,
+        )
+        data = result.json() if result.status_code == 200 else None
+    except (requests.RequestException, ValueError) as exc:
+        raise ValueError("pilot_crisp_active_file_lookup_unavailable") from exc
+    if not isinstance(data, dict) or type(data.get("activeFile")) is not bool:
+        raise ValueError("pilot_crisp_active_file_lookup_unavailable")
+    if data["activeFile"]:
+        raise ValueError("pilot_existing_crisp_active_file")
 
 
 def sheet_id(token, spreadsheet_id, tab):
@@ -514,6 +550,7 @@ def handle(token, spreadsheet_id, payload, *, now=None):
             if not reason:
                 raise ValueError("adjudication_reason_required")
             target = preappend_checks(number, row, main_rows, owner)
+            require_crisp_active_file_clearance(row, owner)
 
             # Reread both owner surfaces immediately before allocating the exact row.
             ph2, rows2, main2, _, _ = snapshot(token, spreadsheet_id)
