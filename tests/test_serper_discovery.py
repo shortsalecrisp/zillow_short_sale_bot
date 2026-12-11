@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -15,6 +15,12 @@ def test_cap_preserves_page_pairs_and_expires():
     assert len(plan) == 24
     assert len({entry.state for entry in plan}) == 12
     assert [entry.result_start for entry in plan] == [1, 11] * 12
+    week_states = {
+        entry.state
+        for day in range(7)
+        for entry in serper.select_supplement_entries(entries, date(2026, 12, 31) - timedelta(days=day))
+    }
+    assert len(week_states) == 50
     assert not serper.select_supplement_entries(entries, date(2027, 1, 1))
     assert not serper.select_supplement_entries(entries[:1], date(2026, 12, 31))
 

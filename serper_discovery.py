@@ -109,17 +109,18 @@ def select_supplement_entries(entries, run_date):
     for entry in entries:
         if entry.source_query.source == "idx_broker_remarks" and entry.result_start in {1, 11}:
             by_state.setdefault(entry.state, {})[entry.result_start] = entry
-    pairs = [pages for pages in by_state.values() if set(pages) == {1, 11}]
+    pairs = [by_state[state] for state in sorted(by_state) if set(by_state[state]) == {1, 11}]
     n = min(len(pairs), SEARCH_CAP // 2)
     if not n:
         return []
     # Spread each morning across the existing rotation. Keep both pages for each selected state.
-    chosen = [pairs[(2 * i + 1) * len(pairs) // (2 * n)] for i in range(n)]
+    rotation = run_date.toordinal() % len(pairs)
+    chosen = [pairs[(rotation + (2 * i + 1) * len(pairs) // (2 * n)) % len(pairs)] for i in range(n)]
     return [pages[start] for pages in chosen for start in (1, 11)]
 
 
 class SerperSupplement:
-    def __init__(self, key, *, seconds=300):
+    def __init__(self, key, *, seconds=480):
         self.key = key
         self.deadline = time.monotonic() + seconds
         self.halted = ""
