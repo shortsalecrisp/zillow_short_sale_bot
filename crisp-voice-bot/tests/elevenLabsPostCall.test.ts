@@ -2201,8 +2201,8 @@ for (const scenario of [
   },
   {
     name: "parul_live_answer_before_disconnect",
-    expectedCallResult: "call_received_agent_hung_up",
-    expectedResponseStatus: "Call received but agent hung up on Maya",
+    expectedCallResult: "human_answered_no_response_first_attempt",
+    expectedResponseStatus: "Human answered; no reply after Maya's opening",
     terminationReason: "Client disconnected: 1000",
     summary: "A person answered hello and heard Maya begin the listing-specific reason for calling.",
     transcript: [
@@ -2308,6 +2308,41 @@ for (const scenario of [
     }
   });
 }
+
+test("terminal mailbox evidence keeps recorded office and carrier prompts out of live outcomes", async () => {
+  const { getAuthoritativeTerminalCallResult } = await import("../src/lib/elevenLabsPostCall");
+  const greeting = { role: "user", message: "Thank you for calling Example Realty. We are assisting clients or away from the phone. Please leave your name, phone number, and a brief message, and a member of our team will return your call. Have a wonderful day." };
+  const prompt = { role: "user", message: "At the tone, please record your message. When you've finished recording, simply hang up or press pound for further options." };
+  const farewell = { role: "user", message: "Sorry you're having trouble. Please try again" };
+  assert.equal(getAuthoritativeTerminalCallResult({ transcript: [greeting] }, 2), "voicemail_reached_final_attempt");
+  assert.equal(getAuthoritativeTerminalCallResult({ transcript: [greeting, prompt, farewell] }, 1), "voicemail_reached");
+  const live = { role: "user", message: "Hi. This is Morgan." };
+  const opening = { role: "assistant", message: "Hi, this is Maya with Crisp Short Sales. Is Elm Street your listing?" };
+  assert.equal(getAuthoritativeTerminalCallResult({ transcript: [greeting, live, opening] }, 2, { firstName: "Morgan" }),
+    "human_answered_no_response_final_attempt");
+  assert.notEqual(getAuthoritativeTerminalCallResult({ transcript: [prompt, farewell] }, 1),
+    "human_answered_no_response_first_attempt");
+});
+
+test("explicit acknowledged identity denial overrides ambiguity and generic hangup", async () => {
+  const { getAuthoritativeTerminalCallResult } = await import("../src/lib/elevenLabsPostCall");
+  const setup = [
+    { role: "user", message: "Hi, this is Taylor." },
+    { role: "assistant", message: "Hi, this is Maya. Is Elm Street your listing?" },
+    { role: "user", message: "Yes." },
+    { role: "assistant", message: "Would help with lender paperwork or calls be useful for this listing?" },
+  ];
+  const denial = { role: "user", message: "No, I'm not that person." };
+  assert.notEqual(getAuthoritativeTerminalCallResult({ has_user_audio: true, transcript: setup }, 1), "wrong_contact");
+  assert.notEqual(getAuthoritativeTerminalCallResult({ has_user_audio: true, transcript: [...setup, denial] }, 1), "wrong_contact");
+  assert.equal(getAuthoritativeTerminalCallResult({
+    has_user_audio: true, transcript: [...setup, denial, { role: "agent", message: "Sorry, I reached the..." }],
+  }, 1), "wrong_contact");
+  assert.equal(getAuthoritativeTerminalCallResult({
+    has_user_audio: true, transcript: [...setup, denial, { role: "agent", message: "Sorry, I reached the wrong person." },
+      { role: "user", message: "Please take me off your call list." }],
+  }, 1), "do_not_call");
+});
 
 test("first-person recorded email instructions override a misfired information handoff", async () => {
   const { getAuthoritativeTerminalCallResult, processPostCallOutcomeFromConversationId, shouldTreatAsVoicemail } = await import("../src/lib/elevenLabsPostCall");

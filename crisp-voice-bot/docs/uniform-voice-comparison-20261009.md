@@ -4,6 +4,14 @@ Current production script revision is r37. The owner ended the 50/50 experiment 
 and selected v4 Turbo for all new conversations. This is an owner decision, not a proven
 statistical winner. Earlier releases and the closed comparison remain historical and are never pooled.
 
+## December 10 R37 verifier compatibility
+
+The R37 production verifier recognizes the exact provider GET values
+`source: "manual"` and `description: ""` on the 29 reviewed existing workflow
+conditions enumerated in `verifyElevenLabsComparison.mjs`. Other paths and
+values remain in the digest. The approved workflow, configuration and protected
+digests, provider versions, allocation and cohort boundary are unchanged.
+
 ## December 9: R37 backend-only segmented mailbox recognition
 
 The live mailbox guard, final call outcomes, and contact metrics recognize a

@@ -296,14 +296,23 @@ export function hasTerminalMailboxDeliveryFailure(
 export function hasTerminalRecordedMailbox(transcript: readonly RecordingStateTranscriptItem[]): boolean {
   if (hasTerminalMailboxDeliveryFailure(transcript) || hasTerminalVoicemailManagementMenu([...transcript])) return true;
   const caller = transcript.filter(turn => turn.role === "user" && /[\p{L}\p{N}]/u.test(turn.message ?? "") &&
-    !isRecordingTimerEvent(turn.message ?? "")).map(turn => normalizeText(turn.message ?? ""));
+    !isRecordingTimerEvent(turn.message ?? "")).map(turn => normalizeText(turn.message ?? ""))
+    .filter(text => !/^(?:\[?beep\]?|\[?tone\]?)[.! ]*$/.test(text));
   const officeInvitation = /^(?:please )?leave (?:a |your )?(?:brief but detailed |brief |detailed )?message[, .]+(?:and )?(?:someone|we) will return your call as soon as possible[.! ]+(?:thank you|thanks)[,. ]+(?:and )?have a (?:good|great|nice) day[.! ]*$/;
+  const completedOfficeMailbox = (text: string) =>
+    /^(?:thank you|thanks) for calling\b/.test(text) && !text.includes("?") &&
+    /\b(?:unavailable to take your call|away from the phone)\b/.test(text) &&
+    /\bplease leave your name,? (?:phone )?number,? and (?:a )?(?:brief )?message\b/.test(text) &&
+    /\b(?:he|she|we|a member of our team)(?:'ll| will) return your call\b/.test(text) &&
+    /\b(?:goodbye|have a (?:good|great|nice|wonderful) day)[.! ]*$/.test(text);
   const carrierPrompt = /^(?:(?:i couldn't hear you[.! ]+please try again|nothing has been recorded)[.! ]+)?(?:at the (?:tone|beep),? please record your message|record your message after the (?:tone|beep))[.! ]+(?:when you(?:'ve| have) finished recording[, ]+simply hang up or press (?:#|pound) for further options|simply hang up when done,? or for delivery options,? press the pound sign)[.! ]*$/;
-  const carrierFarewell = /^(?:sorry you(?:'re| are) having trouble[.! ]+please try again later[.! ]+goodbye|thank you for calling[.! ]+good(?:bye)?)[.! ]*$/;
-  const firstOffer = caller.findIndex(text => carrierPrompt.test(text) || officeInvitation.test(text));
+  const carrierRetry = /^we didn't get your message either because you were not speaking or because of a bad connection[.! ]+to disconnect,? press one[.! ]+to record your message,? press two[.! ]*$/;
+  const carrierFarewell = /^(?:sorry you(?:'re| are) having trouble[.! ]+please try again(?: later[.! ]+goodbye)?|unfortunately,? the system cannot process your entries[.! ]+please try again later[.! ]+goodbye|thank you for calling[.! ]+good(?:bye)?)[.! ]*$/;
+  const firstOffer = caller.findIndex(text => carrierPrompt.test(text) || officeInvitation.test(text) || completedOfficeMailbox(text));
   // A later substantive turn can be a live pickup. Only the carrier's own
   // repeat prompts and canned farewell may follow this terminal evidence.
-  return firstOffer >= 0 && caller.slice(firstOffer + 1).every(text => carrierPrompt.test(text) || carrierFarewell.test(text));
+  return firstOffer >= 0 && caller.slice(firstOffer + 1).every(text =>
+    carrierPrompt.test(text) || carrierRetry.test(text) || carrierFarewell.test(text));
 }
 
 // A clipped screening instruction is automation evidence, not evidence that

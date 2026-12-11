@@ -418,10 +418,55 @@ function omitExactReadbackDefaults(root, rules, matched, prefix = '') {
   }
 }
 
-export function comparisonV4MailboxReleaseBody(agent, { matched } = {}) {
+// Exact R37 GET-only condition metadata approved on December 10.
+const r37ConditionReadbackPaths = {
+  forward_condition: [
+    'main_to_patch_after_accepted_result',
+    'main_to_callback_after_unavailable_result',
+    'main_to_transfer_check',
+    'patch_to_phone',
+    'opening_to_main',
+    'terminal_wait_new_turn',
+    'terminal_contact_from_main_conversation',
+    'terminal_guard_from_main_conversation',
+    'terminal_contact_from_patch_transfer',
+    'terminal_guard_from_patch_transfer',
+    'terminal_contact_from_callback_after_unavailable',
+    'terminal_guard_from_callback_after_unavailable',
+    'terminal_contact_from_opening_listener',
+    'terminal_guard_from_opening_listener',
+    'opening_to_short_listing_recovery',
+    'main_to_short_listing_recovery',
+    'main_to_callback_receipt_wait',
+    'terminal_contact_from_short_listing_recovery',
+    'terminal_guard_from_short_listing_recovery',
+    'terminal_contact_from_callback_receipt_wait',
+    'terminal_guard_from_callback_receipt_wait',
+    'opening_listener_to_mailbox_dispatch',
+    'main_conversation_to_mailbox_dispatch',
+    'short_listing_recovery_to_mailbox_dispatch',
+    'first_voicemail_live',
+    'first_voicemail_recording_stop',
+  ],
+  backward_condition: [
+    'main_to_patch_after_accepted_result',
+    'main_to_short_listing_recovery',
+    'main_to_callback_receipt_wait',
+  ],
+};
+
+export function comparisonV4MailboxReleaseBody(agent, { matched, reconcileR37Conditions = false } = {}) {
   const body = comparisonBody(agent);
   normalizeR35BodyDefaults(body);
   omitExactReadbackDefaults(body, mailboxBodyReadbackDefaults, matched);
+  if (reconcileR37Conditions) {
+    const paths = Object.entries(r37ConditionReadbackPaths).flatMap(([condition, edgeIds]) =>
+      edgeIds.flatMap(edgeId => [
+        [['workflow', 'edges', edgeId, condition, 'source'], 'manual'],
+        [['workflow', 'edges', edgeId, condition, 'description'], ''],
+      ]));
+    omitExactReadbackDefaults(body, paths, matched);
+  }
   return body;
 }
 
@@ -455,7 +500,9 @@ function validatePinnedAllocation(agents, allocation, expected, percentages) {
       && branch.current_live_percentage === percentages[index]),
       `${arm.name}: exact ${percentages.join('/')} live traffic required`);
     const reconciledResponseDefaults = [];
-    const body = usesMailboxReadbackDefaults ? comparisonV4MailboxReleaseBody(agent, { matched: reconciledResponseDefaults }) : comparisonBody(agent);
+    const body = usesMailboxReadbackDefaults ? comparisonV4MailboxReleaseBody(agent, {
+      matched: reconciledResponseDefaults, reconcileR37Conditions: expected.cohort === R37_PRODUCTION.cohort,
+    }) : comparisonBody(agent);
     bodies.push(body);
     const sharedHash = digest(body), workflowHash = digest(body.workflow);
     assert.equal(workflowHash, expected.workflowHash, `${arm.name}: shared configuration digest mismatch (workflow digest mismatch)`);

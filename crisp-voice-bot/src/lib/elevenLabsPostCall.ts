@@ -46,6 +46,7 @@ type ElevenLabsTranscriptItem = {
   start_time_in_call_secs?: number | null;
   start_time_secs?: number | null;
   start_time?: number | null;
+  interrupted?: boolean;
   tool_calls?: Array<{ tool_name?: string; name?: string; [key: string]: unknown }>;
   tool_results?: Array<{
     tool_name?: string;
@@ -337,6 +338,11 @@ export function buildVoiceResponseStatus(callResult: string, callbackTime?: stri
 
   if (callResult === "no_answer_first_attempt") {
     return "No answer on first call";
+  }
+
+  if (callResult === "human_answered_no_response_first_attempt" ||
+      callResult === "human_answered_no_response_final_attempt") {
+    return "Human answered; no reply after Maya's opening";
   }
 
   if (callResult === "human_answered_no_bot_response") {
@@ -1504,6 +1510,25 @@ export function shouldTreatAsNotInterested(conversation: ElevenLabsConversation)
   );
 }
 
+function hasAcknowledgedWrongPerson(conversation: ElevenLabsConversation): boolean {
+  if (conversation.has_user_audio !== true || shouldTreatAsRecordingArtifact(conversation) ||
+      shouldTreatAsVoicemail(conversation)) return false;
+  const spoken = (conversation.transcript ?? []).filter(turn => hasMeaningfulSpokenContent(turn.message ?? ""));
+  return spoken.some((turn, index) => {
+    const text = normalizeText(turn.message ?? "");
+    const next = spoken[index + 1];
+    if (turn.role !== "user" ||
+        !/\b(?:i'm|i am) not (?:that (?:[a-z'-]+ ){0,4}person|the (?:person|one) you(?:'re| are) (?:calling|looking for))\b/.test(text) ||
+        /\b(?:said|says|asked|pretend|if)\b/.test(text) ||
+        (next?.role !== "agent" && next?.role !== "assistant") ||
+        !/^(?:(?:oh[,. ]+)?sorry[,!. ]+)?i (?:reached|have reached|called) (?:the wrong (?:person|contact|number)\b|the(?:\.{2,}|…|—)\s*$)/i.test(next.message ?? "")) {
+      return false;
+    }
+    return !spoken.slice(index + 2).some(later => later.role === "user" &&
+      /\b(?:this is|i am|i'm|you (?:did|do) have)\b.{0,40}\b(?:the (?:right person|listing agent)|my listing)\b/i.test(later.message ?? ""));
+  });
+}
+
 export function shouldTreatAsWrongListingContact(
   conversation: ElevenLabsConversation, expected: { firstName?: string; lastName?: string } = {},
 ): boolean {
@@ -1657,6 +1682,8 @@ export type AuthoritativeTerminalCallResult =
   | "voicemail_reached_final_attempt"
   | "no_answer_first_attempt"
   | "no_response_second_attempt"
+  | "human_answered_no_response_first_attempt"
+  | "human_answered_no_response_final_attempt"
   | "gatekeeper_admin_early_exit"
   | "apparent_human_early_exit"
   | "agent_not_available"
@@ -1664,6 +1691,22 @@ export type AuthoritativeTerminalCallResult =
   | "wrong_contact"
   | "call_end_requested"
   | "answered_not_interested";
+
+function hasUnansweredOpeningAfterHumanGreeting(conversation: ElevenLabsConversation): boolean {
+  if (conversation.has_user_audio === false) return false;
+  const transcript = conversation.transcript ?? [];
+  const lastCaller = transcript.map(turn => turn.role === "user" &&
+    hasMeaningfulSpokenContent(turn.message ?? "") && !isRecordingTimerEvent(turn.message ?? "")).lastIndexOf(true);
+  if (lastCaller < 0) return false;
+  const greeting = normalizeText(transcript[lastCaller].message ?? "");
+  if (!/^(?:(?:hi|hello|hey|good (?:morning|afternoon|evening))[.!?, ]*)?(?:(?:this is [a-z][a-z'-]+(?: [a-z][a-z'-]+)?|[a-z][a-z'-]+ speaking)[.!? ]*)?$/.test(greeting)) {
+    return false;
+  }
+  return transcript.slice(lastCaller + 1).some(turn =>
+    (turn.role === "agent" || turn.role === "assistant") &&
+    (/\b(?:maya|crisp short sales)\b/i.test(turn.message ?? "") ||
+      (conversation.has_response_audio === true && turn.interrupted === true && /^\.{3}$/.test(turn.message ?? ""))));
+}
 
 export function getAuthoritativeTerminalCallResult(
   conversation: ElevenLabsConversation,
@@ -1735,6 +1778,7 @@ export function getAuthoritativeTerminalCallResult(
   // Terminal automated screening must outrank any gatekeeper-like wording in
   // the recording (for example "stay on the line" or "try to connect you").
   if (shouldTreatAsRecordingArtifact(conversation)) return "agent_not_available";
+  if (hasAcknowledgedWrongPerson(conversation)) return "wrong_contact";
   if (shouldTreatAsNotInterested(conversation)) return "answered_not_interested";
   if (shouldTreatAsWrongListingContact(conversation, expected)) return "wrong_contact";
   // A real affirmative answer to the needs question is stronger than a later
@@ -1752,6 +1796,9 @@ export function getAuthoritativeTerminalCallResult(
     // generic screening fallback even after a reciprocal listing exchange.
     if (contactResult || hasClearLiveTransferConsent(transcript, "")) return undefined;
     return "apparent_human_early_exit";
+  }
+  if (!contactResult && hasUnansweredOpeningAfterHumanGreeting(conversation)) {
+    return callAttemptNumber > 1 ? "human_answered_no_response_final_attempt" : "human_answered_no_response_first_attempt";
   }
   if (shouldTreatAsApparentHumanAfterAutomatedScreening(conversation, expected.firstName)) {
     return "apparent_human_early_exit";

@@ -39,6 +39,34 @@ function newShape(agent) {
 const expected = { ...R8_COMPARISON, sharedHash: digest(comparisonBody(fixture())), workflowHash: digest(fixture().workflow) };
 const allocation = () => ({ meta: { total: 2 }, results: R8_COMPARISON.arms.map(arm => ({ id: arm.branchId, is_archived: false, current_live_percentage: 50 })) });
 
+test('R37 strips only the approved exact condition metadata from the GET shape', () => {
+  const original = fixture();
+  original.workflow.edges = {
+    opening_to_main: { forward_condition: { type: 'llm', condition: 'Continue' } },
+    main_to_short_listing_recovery: { backward_condition: { type: 'llm', condition: 'Recover' } },
+    mailbox_wait_live: { forward_condition: { type: 'llm', condition: 'Live caller' } },
+  };
+  const current = structuredClone(original);
+  for (const condition of [current.workflow.edges.opening_to_main.forward_condition,
+    current.workflow.edges.main_to_short_listing_recovery.backward_condition]) {
+    Object.assign(condition, { source: 'manual', description: '' });
+  }
+  const match = a => validator.comparisonV4MailboxReleaseBody(a, { reconcileR37Conditions: true });
+  assert.deepEqual(match(current), match(original));
+  assert.notDeepEqual(validator.comparisonV4MailboxReleaseBody(current), match(original));
+  for (const change of [
+    edges => { edges.opening_to_main.forward_condition.source = 'generated'; },
+    edges => { edges.opening_to_main.forward_condition.description = 'custom'; },
+    edges => { edges.opening_to_main.forward_condition.extra = null; },
+    edges => { edges.mailbox_wait_live.forward_condition.source = 'manual'; },
+    edges => { edges.mailbox_wait_live.forward_condition.description = ''; },
+  ]) {
+    const changed = structuredClone(current);
+    change(changed.workflow.edges);
+    assert.notDeepEqual(match(changed), match(original));
+  }
+});
+
 test('r35 verification reconciles only the exact provider readback shapes', () => {
   const baseline = [fixture(), fixture(1)];
   for (const [i, agent] of baseline.entries()) {

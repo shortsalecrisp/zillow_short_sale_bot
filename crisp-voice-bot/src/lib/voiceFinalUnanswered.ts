@@ -4,7 +4,7 @@ import { currentPhoneVoiceRow } from "./voicePhoneEpisode";
 
 export function isFinalUnansweredVoiceResult(callResult: unknown, callAttemptNumber: unknown): boolean {
   return Number(callAttemptNumber) === 2 && [
-    "voicemail_reached_final_attempt", "no_response_second_attempt",
+    "voicemail_reached_final_attempt", "no_response_second_attempt", "human_answered_no_response_final_attempt",
     "agent_not_available", "gatekeeper_admin_early_exit",
   ].includes(normalizeString(callResult));
 }
