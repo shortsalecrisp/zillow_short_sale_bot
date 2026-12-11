@@ -32,6 +32,7 @@ ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
+from serper_discovery import SerperDiscoveryError, SerperSupplement, select_supplement_entries  # noqa: E402
 from short_sale_approval import mask_negated_approved_price  # noqa: E402
 from sheet_safety import (  # noqa: E402
     safe_source_reference,
@@ -428,6 +429,7 @@ def configured_search_plan(
 SOURCE_QUERIES = configured_source_queries()
 
 SEARCH_ENGINE = os.getenv("FREE_SOURCE_PILOT_SEARCH_ENGINE", "auto").lower()
+SERPER_SUPPLEMENT_ENABLED = os.getenv("FREE_SOURCE_PILOT_SERPER_SUPPLEMENT_ENABLED", "false").lower() == "true"
 CSE_API_KEY = os.getenv("CS_API_KEY") or os.getenv("GOOGLE_API_KEY")
 CSE_CX = os.getenv("CS_CX") or os.getenv("GOOGLE_CX")
 ALLOW_DDG_FALLBACK = os.getenv("FREE_SOURCE_PILOT_ALLOW_DDG_FALLBACK", "false").lower() == "true"
@@ -7949,9 +7951,25 @@ def run(args: argparse.Namespace, *, run_context: dict[str, Any] | None = None) 
     search_plan_by_state: dict[str, list[SearchPlanEntry]] = {}
     for entry in search_plan:
         search_plan_by_state.setdefault(entry.state, []).append(entry)
-    for state in args.states:
+    discovery_groups = [(state, search_plan_by_state.get(state, []), False) for state in args.states]
+    supplement = None
+    supplemental_entries = []
+    if (SERPER_SUPPLEMENT_ENABLED and context.get("slot_claimed") and not recovery_query_keys
+            and getattr(args, "scheduled_run", False) and not args.dry_run):
+        supplemental_entries = select_supplement_entries(search_plan, run_date)
+        if supplemental_entries and not os.getenv("SERPER_API_KEY", "").strip():
+            log_event("pilot_serper_supplement_skipped", reason="missing_key")
+            supplemental_entries = []
+    discovery_groups.extend((entry.state, [entry], True) for entry in supplemental_entries)
+    for state, entries, is_serper in discovery_groups:
+        if is_serper:
+            if supplement is None:
+                supplement = SerperSupplement(os.environ["SERPER_API_KEY"].strip())
+            if supplement.halted or supplement.remaining() < 2:
+                break
+        query_event = "pilot_serper_query" if is_serper else "pilot_query"
         state_query_term = STATE_QUERY_TERMS.get(state.upper(), state)
-        for search_entry in search_plan_by_state.get(state, []):
+        for search_entry in entries:
             source_query = search_entry.source_query
             source = source_query.source
             query_key = source_query_key(state, source, search_entry.result_start)
@@ -7963,16 +7981,19 @@ def run(args: argparse.Namespace, *, run_context: dict[str, Any] | None = None) 
                 source,
                 experiment_baselines,
             )
+            if is_serper:
+                exclusion_arm = ""
             query = query_with_exclusion_experiment(
                 source_query.template,
                 state_query_term,
                 exclusion_arm,
             )
-            stats["searched"] += 1
+            if not is_serper:
+                stats["searched"] += 1
             if exclusion_arm in {"baseline", "excluded"}:
                 exclusion_stats[source][exclusion_arm]["searched"] += 1
             log_event(
-                "pilot_query_start",
+                f"{query_event}_start",
                 state=state,
                 source=source,
                 query=query,
@@ -7983,11 +8004,27 @@ def run(args: argparse.Namespace, *, run_context: dict[str, Any] | None = None) 
                 excluded_domains=QUERY_EXCLUSION_DOMAINS if exclusion_arm == "excluded" else (),
             )
             try:
-                search_kwargs = {"date_restrict": source_query.date_restrict}
-                if search_entry.result_start != 1:
-                    search_kwargs["start_index"] = search_entry.result_start
-                engine, results = search_web(query, source, args.results_per_query, **search_kwargs)
+                if is_serper:
+                    engine = "serper"
+                    items = supplement.search(
+                        query, args.results_per_query,
+                        date_restrict=source_query.date_restrict,
+                        start_index=search_entry.result_start,
+                    )
+                    results = [SearchResult(source=source, query=query, **item) for item in items]
+                else:
+                    search_kwargs = {"date_restrict": source_query.date_restrict}
+                    if search_entry.result_start != 1:
+                        search_kwargs["start_index"] = search_entry.result_start
+                    engine, results = search_web(query, source, args.results_per_query, **search_kwargs)
             except Exception as exc:  # noqa: BLE001
+                if is_serper:
+                    log_event(
+                        f"{query_event}_failed",
+                        state=state, source=source, result_start=search_entry.result_start,
+                        error=str(exc) if isinstance(exc, SerperDiscoveryError) else type(exc).__name__,
+                    )
+                    continue
                 failed_query_keys.append(query_key)
                 error_text = str(exc)
                 failure_class = source_error_class(exc)
@@ -7995,7 +8032,7 @@ def run(args: argparse.Namespace, *, run_context: dict[str, Any] | None = None) 
                 stats["search_blocked" if blocked else "search_failed"] += 1
                 increment_reason(stats, "search_failure_reasons", source_failure_reason(exc))
                 log_event(
-                    "pilot_query_failed",
+                    f"{query_event}_failed",
                     state=state,
                     source=source,
                     run_date=run_date,
@@ -8007,7 +8044,10 @@ def run(args: argparse.Namespace, *, run_context: dict[str, Any] | None = None) 
                     experiment_arm=exclusion_arm,
                 )
                 continue
-            stats["search_succeeded"] += 1
+            if not is_serper:
+                stats["search_succeeded"] += 1
+            else:
+                supplement.metrics["results"] += len(results)
             stats["results"] += len(results)
             stats["raw_results"] += len(results)
             unique_result_urls.update(
@@ -8017,7 +8057,7 @@ def run(args: argparse.Namespace, *, run_context: dict[str, Any] | None = None) 
             if exclusion_arm in {"baseline", "excluded"}:
                 exclusion_stats[source][exclusion_arm]["results"] += len(results)
             log_event(
-                "pilot_query_results",
+                f"{query_event}_results",
                 state=state,
                 source=source,
                 engine=engine,
@@ -8039,6 +8079,8 @@ def run(args: argparse.Namespace, *, run_context: dict[str, Any] | None = None) 
                 "fetch_failed": 0,
             }
             for result in results:
+                if is_serper and supplement.remaining() < 2:
+                    break
                 result_source_ref = safe_source_reference(result.url)
                 if result.url in already_seen_urls or result_source_ref in already_seen_urls:
                     stats["duplicates"] += 1
@@ -8061,7 +8103,10 @@ def run(args: argparse.Namespace, *, run_context: dict[str, Any] | None = None) 
                 stats["fetch_operations"] += 1
                 candidate = None
                 try:
-                    markup = fetch_url(result.url)
+                    if is_serper:
+                        markup = fetch_url(result.url, timeout=min(10, supplement.remaining()), allow_headless=False)
+                    else:
+                        markup = fetch_url(result.url)
                     stats["fetched"] += 1
                     if listing_url_key:
                         unique_fetched_urls.add(listing_url_key)
@@ -8072,7 +8117,7 @@ def run(args: argparse.Namespace, *, run_context: dict[str, Any] | None = None) 
                     query_stats["fetch_failed"] += 1
                     increment_reason(stats, "fetch_failure_reasons", source_failure_reason(exc))
                     log_event("pilot_fetch_failed", state=state, source=source, url=result.url, error=str(exc))
-                    if isinstance(exc, urllib.error.HTTPError) and exc.code in {403, 429, 451}:
+                    if not is_serper and isinstance(exc, urllib.error.HTTPError) and exc.code in {403, 429, 451}:
                         try:
                             expected = blocked_recovery_expected(result, state)
                         except Exception as recovery_exc:  # noqa: BLE001
@@ -8201,7 +8246,7 @@ def run(args: argparse.Namespace, *, run_context: dict[str, Any] | None = None) 
                         )
                     continue
                 stats["qualified_before_dedupe"] += 1
-                if durability_active:
+                if durability_active and not is_serper:
                     durability_state_dirty = observe_source_durability_candidate(
                         durability_state,
                         candidate,
@@ -8302,7 +8347,7 @@ def run(args: argparse.Namespace, *, run_context: dict[str, Any] | None = None) 
                         stats["source_evidence_failed"] += 1
                 row = candidate_to_row(candidate, qualification, dup_key, matched_main_row, agent_rows)
                 query_rows.append(row)
-                if durability_active:
+                if durability_active and not is_serper:
                     durability_state_dirty = observe_source_durability_candidate(
                         durability_state,
                         candidate,
@@ -8372,6 +8417,10 @@ def run(args: argparse.Namespace, *, run_context: dict[str, Any] | None = None) 
                     query_rows,
                 )
             stats["rows_written"] += 0 if args.dry_run else len(query_rows)
+            if is_serper:
+                supplement.metrics.update(query_stats)
+                supplement.metrics["rows_written"] += len(query_rows)
+                supplement.metrics["page_two_rows_written"] += len(query_rows) if search_entry.result_start == 11 else 0
             if exclusion_arm in {"baseline", "excluded"}:
                 arm_stats = exclusion_stats[source][exclusion_arm]
                 for metric in (
@@ -8384,7 +8433,7 @@ def run(args: argparse.Namespace, *, run_context: dict[str, Any] | None = None) 
                     arm_stats[metric] += query_stats[metric]
                 arm_stats["rows_written"] += 0 if args.dry_run else len(query_rows)
             log_event(
-                "pilot_query_done",
+                f"{query_event}_done",
                 state=state,
                 source=source,
                 date_restrict=source_query.date_restrict,
@@ -8394,6 +8443,14 @@ def run(args: argparse.Namespace, *, run_context: dict[str, Any] | None = None) 
                 experiment_arm=exclusion_arm,
                 **query_stats,
             )
+
+    if supplement is not None:
+        log_event(
+            "pilot_serper_supplement_done",
+            planned=len(supplemental_entries),
+            stop_reason=supplement.halted or ("deadline" if supplement.remaining() < 2 else "finished"),
+            **supplement.metrics,
+        )
 
     durability_persistence_confirmed = True
     if durability_active:
