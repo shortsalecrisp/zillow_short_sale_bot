@@ -100,6 +100,6 @@ test("Spanish explicit refusal and greeting-only silence cannot create contact-r
     postSheetUpdate: async payload => { writes.push(payload); }, requestQueueRefill: async () => {},
   }), true);
   assert.equal(writes.length, 1);
-  assert.equal(writes[0].callResult, "no_answer_first_attempt");
+  assert.equal(writes[0].callResult, "human_answered_no_response_first_attempt");
   assert.notEqual(writes[0].callResult, "contact_request_review");
 });
