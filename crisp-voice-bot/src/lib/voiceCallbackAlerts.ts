@@ -10,12 +10,12 @@ import { buildCallbackEmailMessage } from "./sendCallbackEmail";
 import { fetchVoiceTerminalReceipt, verifyVoiceTerminalReceipt } from "./voiceTerminalReceipt";
 import { getVoicePhoneAttemptIdentity } from "./voicePhoneIdentity";
 import { getInboundQuietGate } from "./voiceSafety";
-import { normalizePhoneToE164, normalizeString } from "./voiceSheet";
+import { buildVoiceBotListingAddress, normalizePhoneToE164, normalizeString } from "./voiceSheet";
 import { looksLikeDoNotCall } from "./elevenLabsDoNotCall";
 
 const PREFIX = "voice_callback_owner_alert_v1:";
 export type CallbackAlertIdentity = { conversationId: string; rowNumber: number; callAttemptNumber: number;
-  agentName: string; phone: string; listingAddress: string; testMode?: boolean; providerProofCall?: boolean };
+  agentName: string; phone: string; listingAddress: string; testMode?: boolean; providerProofCall?: boolean; liveTransfer?: true };
 type Status = "awaiting_final" | "sending" | "accepted" | "uncertain" | "cancelled" | "held";
 export type CallbackAlertState = CallbackAlertIdentity & { schema: "voice_callback_owner_alert_v1";
   status: Status; messageId: string; createdAt: string; updatedAt: string; reason?: string; requestedTiming?: string };
@@ -33,8 +33,11 @@ export type CallbackAlertDependencies = {
   playback?: (id: string) => string;
   policy?: () => Promise<{ activatedAt: string } | undefined>;
   savePolicy?: (value: { activatedAt: string }) => Promise<void>;
+  priorHandoffReview?: (conversationId: string) => Promise<boolean>;
 };
 const POLICY_KEY = "voice_callback_owner_alert_policy_v1";
+const TRANSFER_NOTIFICATION_START = Date.parse("2026-12-12T01:38:05Z");
+const APPROVED_TRANSFER_RECOVERY = { rowNumber: 7492, conversationId: "conv_7501m9kehczqe52vmxw788crckw7" };
 
 function validate(state: CallbackAlertState, id: string): void {
   if (state.schema !== "voice_callback_owner_alert_v1" || state.conversationId !== id ||
@@ -80,6 +83,8 @@ export function createVoiceCallbackAlertService(deps: CallbackAlertDependencies 
   };
   const inboundBlocked = deps.inboundBlocked ?? (async (phone: string) =>
     (await getInboundQuietGate(await getGoogleSheetsClient(), phone, new Date())).blocked);
+  const priorHandoffReview = deps.priorHandoffReview ?? (async (conversationId: string) =>
+    Boolean(await readGmailImportState(`voice_missing_handoff_review_v1:${conversationId}`, undefined, true)));
 
   async function enqueue(input: CallbackAlertIdentity): Promise<string> {
     if (input.testMode || input.providerProofCall) return "test_excluded";
@@ -153,7 +158,18 @@ export function createVoiceCallbackAlertService(deps: CallbackAlertDependencies 
       }
       const classifier = await import("./elevenLabsPostCall");
       const consent = classifier.getExplicitCallbackConsent(receipt);
-      if (!consent) return (await save(key, state, { status: "cancelled", reason: "no_current_live_callback_consent" })).status;
+      const approvedHistoricalTransfer = state.liveTransfer && state.rowNumber === APPROVED_TRANSFER_RECOVERY.rowNumber &&
+        conversationId === APPROVED_TRANSFER_RECOVERY.conversationId;
+      const transfer = !cancelledConsentRecovery && (approvedHistoricalTransfer || Number(receipt.metadata?.start_time_unix_secs) * 1000 >= TRANSFER_NOTIFICATION_START)
+        ? classifier.getAcceptedLiveTransferNotification(receipt) : undefined;
+      if (!consent && !transfer) return (await save(key, state, { status: "cancelled", reason: "no_current_live_callback_consent" })).status;
+      if (transfer && (!(Number(receipt.metadata?.accepted_time_unix_secs) > 0) ||
+          normalizePhoneToE164(variables.requestedPhone) !== state.phone)) {
+        return (await save(key, state, { status: "held", reason: "transfer_receipt_missing_current_phone_or_connection" })).status;
+      }
+      if (transfer && await priorHandoffReview(conversationId)) {
+        return (await save(key, state, { status: "held", reason: "prior_handoff_review_requires_duplicate_check" })).status;
+      }
       const row = await (deps.row ?? readRow)(state.rowNumber);
       const differentResponder = classifier.getDifferentNamedLiveResponder(receipt, normalizeString(row[0]));
       const proof = { conversationId, phone: state.phone, fullName: state.agentName, listingAddress: state.listingAddress };
@@ -172,9 +188,9 @@ export function createVoiceCallbackAlertService(deps: CallbackAlertDependencies 
       // timing, preserve the fresh owning Sheet value instead of downgrading the
       // owner alert to "unspecified". Never recover timing without the matching
       // row's current callback-request flag.
-      const callbackTime = consent.callbackTime === "unspecified" && owningCallbackRequested && owningCallbackTime
-        ? owningCallbackTime : consent.callbackTime;
-      state = await save(key, state, { requestedTiming: callbackTime });
+      const callbackTime = consent?.callbackTime === "unspecified" && owningCallbackRequested && owningCallbackTime
+        ? owningCallbackTime : consent?.callbackTime ?? "unspecified";
+      if (consent) state = await save(key, state, { requestedTiming: callbackTime });
       const transcript = (receipt.transcript ?? []).filter((item: any) => item.message?.trim())
         .map((item: any) => `${item.role === "user" ? "Caller" : "Maya"}: ${item.message}`).join("\n");
       const summary = String(receipt.analysis?.transcript_summary ?? "No provider summary available.").slice(0, 2000);
@@ -187,8 +203,21 @@ export function createVoiceCallbackAlertService(deps: CallbackAlertDependencies 
         conversationId, conversationDescription: summary,
         conversationTranscript: `${identityReview ? `${identityReview}\n\n` : ""}${transcript.slice(0, 16000)}` + (transcript.length > 16000 ? "\n[Transcript shortened; use the recording for the full call.]" : ""),
         action: "Review the caller's request and arrange the manual callback; no appointment is confirmed.",
-        details: `Caller: ${consent.callerText}${consent.offerText ? ` Accepted offer: ${consent.offerText}` : ""}. Requested timing is preserved without inventing AM/PM or a time zone. ${normalizeString(row[19]) ? "Human takeover is active and unchanged. " : ""}This alert does not place or schedule a call.` };
-      const message = buildCallbackEmailMessage(input);
+        details: consent ? `Caller: ${consent.callerText}${consent.offerText ? ` Accepted offer: ${consent.offerText}` : ""}. Requested timing is preserved without inventing AM/PM or a time zone. ${normalizeString(row[19]) ? "Human takeover is active and unchanged. " : ""}This alert does not place or schedule a call.` : undefined };
+      const message = buildCallbackEmailMessage(transfer ? {
+        ...input,
+        subject: `NEW LEAD 🔥 - LIVE TRANSFER ${transfer.connected ? "CONNECTED" : "NOT CONNECTED"} - ${state.agentName}`,
+        handoffType: transfer.connected ? "Live Transfer Connected" : "Live Transfer Not Connected",
+        conversationTranscript: [
+          `Row ${state.rowNumber}. Caller accepted the live offer: "${transfer.reply}"`,
+          transfer.connected ? "Provider confirmed the connection; owner follow-through is not confirmed." :
+            "No completed live transfer was verified. Review for manual follow-up.",
+          consent ? `The caller also requested a callback: ${callbackTime === "unspecified" ? "no time specified" : callbackTime}.` :
+            "No separate callback was requested or scheduled.",
+          "",
+          input.conversationTranscript,
+        ].join("\n"),
+      } : input);
       if (deps.playback) {
         // Tests can substitute a non-secret recording URL without changing production signing.
         const { buildElevenLabsPlaybackUrl } = await import("./elevenLabsPlayback");
@@ -203,7 +232,8 @@ export function createVoiceCallbackAlertService(deps: CallbackAlertDependencies 
         return !holdReason(latest) && !await inboundBlocked(state!.phone);
       };
       const result = await deliver(key, state, { ...message, messageId: state.messageId }, current);
-      logger.info("Phone callback owner alert reconciled", { conversationId, rowNumber: state.rowNumber, deliveryStatus: result });
+      logger.info("Phone hot lead owner alert reconciled", { conversationId, rowNumber: state.rowNumber,
+        deliveryStatus: result, kind: transfer ? "live_transfer" : "callback" });
       return result;
     });
   }
@@ -270,7 +300,23 @@ export function createVoiceCallbackAlertService(deps: CallbackAlertDependencies 
     });
   }
   const recoverCancelledConsent = (input: CancelledCallbackRecovery) => settle(input.conversationId, input);
-  return { enqueue, settle, recover, recoverCancelledConsent, selfTest, activate, health };
+  async function recoverRobertTransfer() {
+    const { rowNumber, conversationId } = APPROVED_TRANSFER_RECOVERY;
+    const receipt = await (deps.receipt ?? fetchVoiceTerminalReceipt)(conversationId);
+    const row = await (deps.row ?? readRow)(rowNumber);
+    const classifier = await import("./elevenLabsPostCall");
+    if (!classifier.getAcceptedLiveTransferNotification(receipt as Parameters<typeof classifier.getAcceptedLiveTransferNotification>[0])) {
+      throw new Error("The approved historical transfer has no verified final consent");
+    }
+    const identity = { conversationId, rowNumber, callAttemptNumber: 1, phone: normalizePhoneToE164(row[2]),
+      agentName: row.slice(0, 2).map(normalizeString).filter(Boolean).join(" "),
+      listingAddress: buildVoiceBotListingAddress(row), liveTransfer: true as const };
+    if (identity.agentName !== "Robert Los") throw new Error("The approved recovery row no longer belongs to Robert Los");
+    verifyVoiceTerminalReceipt(rowNumber, row, 1, { ...identity, fullName: identity.agentName }, receipt);
+    await enqueue(identity);
+    return settle(conversationId);
+  }
+  return { enqueue, settle, recover, recoverCancelledConsent, recoverRobertTransfer, selfTest, activate, health };
 }
 
 export const voiceCallbackAlerts = createVoiceCallbackAlertService();
@@ -279,7 +325,8 @@ export function getVoiceCallbackAlertStatus() {
   return { enabled: true, configured: names.every(name => Boolean(config.emailAlerts[name])),
     provider: config.voiceProvider,
     independentOfTranscriptEmailToggle: true, durableOutbox: true, finalCallerConsentRequired: true,
-    uncertainSendsHeld: true, automaticCallPlacement: false, recoveryPollingSeconds: 60, singleInstanceRequired: true };
+    uncertainSendsHeld: true, automaticCallPlacement: false, recoveryPollingSeconds: 60, singleInstanceRequired: true,
+    acceptedLiveTransferAlerts: true, sharedConversationDeduplication: true };
 }
 let workerStarted = false;
 export function startVoiceCallbackAlertWorker(): void {

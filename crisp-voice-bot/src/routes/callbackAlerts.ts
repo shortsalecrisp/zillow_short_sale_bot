@@ -36,6 +36,15 @@ export function createCallbackAlertsRouter(service = voiceCallbackAlerts) {
       callsPlaced: 0, leadRowsChanged: 0 }); }
     catch (error) { next(error); }
   });
+  router.post("/recover-approved-robert-transfer", async (req, res, next) => {
+    const { expectedRecipient, recover } = req.body ?? {};
+    if (recover !== true || expectedRecipient !== config.emailAlerts.to || !getVoiceCallbackAlertStatus().configured ||
+        Date.now() >= Date.parse("2026-12-14T00:00:00Z")) {
+      res.status(409).json({ ok: false, error: "Exact approved owner recipient and unexpired recovery required" }); return;
+    }
+    try { res.json({ ok: true, status: await service.recoverRobertTransfer(), callsPlaced: 0, leadRowsChanged: 0 }); }
+    catch (error) { next(error); }
+  });
   return router;
 }
 export default createCallbackAlertsRouter();

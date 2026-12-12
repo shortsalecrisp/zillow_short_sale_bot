@@ -27,10 +27,95 @@ function fixture(){
   let blocked=false;
   const deps={read:async(key:string)=>states.get(key)&&structuredClone(states.get(key)),write:async(key:string,value:any)=>{states.set(key,structuredClone(value));},
     list:async()=>[...states].filter(([key])=>key.startsWith(prefix)).map(([key,value])=>({key,value})),receipt:async()=>structuredClone(receipt),row:async()=>[...row],
-    inboundBlocked:async()=>blocked,recipient:"owner@example.invalid",send:async(message:any)=>{sent.push(message);return {accepted:["owner@example.invalid"],rejected:[]};}};
+    inboundBlocked:async()=>blocked,priorHandoffReview:async()=>false,recipient:"owner@example.invalid",send:async(message:any)=>{sent.push(message);return {accepted:["owner@example.invalid"],rejected:[]};}};
   Object.assign(deps,{policy:async()=>({activatedAt:'2026-11-11T14:00:00Z'})});
   return {row,receipt,states,sent,deps,block:()=>{blocked=true;}};
 }
+
+function transferFixture(connected = false, withTool = true) {
+  const f = fixture();
+  f.row[32] = "2026-12-14T14:20:00Z";
+  f.row[33] = connected ? "live_transfer_completed" : "interested_followup_review";
+  f.row[37] = f.row[38] = "";
+  f.receipt.metadata.start_time_unix_secs = f.receipt.metadata.accepted_time_unix_secs = Date.parse(f.row[32]) / 1000;
+  f.receipt.analysis.transcript_summary = "";
+  f.receipt.transcript = [
+    { role: "agent", message: "Would you like me to see if Yoni, our short-sale specialist, can join this call now?" },
+    { role: "user", message: "Sure." },
+  ];
+  if (withTool) f.receipt.transcript.push(
+    Object.assign({role: "agent", message: ""}, {tool_calls: [{ tool_name: "live_transfer_requested", request_id: "availability" }]}),
+    Object.assign({role: "agent", message: ""}, {tool_results: connected
+      ? [{ tool_name: "transfer_to_number", result_value: '{"status":"success"}', is_error: false }]
+      : [{ tool_name: "live_transfer_requested", request_id: "availability", result_value: "Tool execution was abandoned due to user input", is_error: true }]}),
+  );
+  return f;
+}
+
+test("explicit live transfer acceptance uses one original-format alert with or without completion or tool dispatch", async () => {
+  const { createVoiceCallbackAlertService } = await import("../src/lib/voiceCallbackAlerts");
+  for (const [connected, withTool] of [[false, true], [true, true], [false, false]]) {
+    const f = transferFixture(connected, withTool);
+    const service = createVoiceCallbackAlertService(f.deps);
+    await service.enqueue({ ...identity, liveTransfer: true });
+    assert.deepEqual(await Promise.all([service.settle(identity.conversationId), service.settle(identity.conversationId)]), ["accepted", "accepted"]);
+    await createVoiceCallbackAlertService(f.deps).recover();
+    assert.equal(f.sent.length, 1);
+    assert.match(f.sent[0].text, connected ? /Handoff Type: Live Transfer Connected/ : /Handoff Type: Live Transfer Not Connected/);
+    assert.match(f.sent[0].text, /Phone: 202-555-0123[\s\S]+Playback:[\s\S]+Full Convo:/);
+    assert.doesNotMatch(f.sent[0].text, /Scheduled Time:/);
+  }
+});
+
+test("transfer and callback consent on one call are combined; old review claims and later opt-outs suppress duplicates or outreach", async () => {
+  const { createVoiceCallbackAlertService } = await import("../src/lib/voiceCallbackAlerts");
+  const both = transferFixture();
+  both.receipt.transcript.push({ role: "user", message: "Please have Yoni call me back tomorrow." });
+  const combined = createVoiceCallbackAlertService(both.deps);
+  await combined.enqueue(identity);
+  assert.equal(await combined.settle(identity.conversationId), "accepted");
+  await combined.enqueue({ ...identity, liveTransfer: true });
+  await combined.settle(identity.conversationId);
+  assert.equal(both.sent.length, 1);
+  assert.match(both.sent[0].text, /caller also requested a callback: tomorrow/i);
+  for (const message of ["Please do not call me again.", "Never mind.", "Just email me instead."]) {
+    const f = transferFixture();
+    f.receipt.transcript.push({ role: "user", message });
+    const alert = createVoiceCallbackAlertService(f.deps);
+    await alert.enqueue({ ...identity, liveTransfer: true });
+    assert.equal(await alert.settle(identity.conversationId), "cancelled");
+    assert.equal(f.sent.length, 0);
+  }
+  const held = transferFixture();
+  const alert = createVoiceCallbackAlertService({ ...held.deps, priorHandoffReview: async () => true });
+  await alert.enqueue({ ...identity, liveTransfer: true });
+  assert.equal(await alert.settle(identity.conversationId), "held");
+  assert.equal(held.sent.length, 0);
+});
+
+test("post-call enqueues a clear failed transfer without writing a callback or sending a legacy review alert", async () => {
+  const { processPostCallOutcomeFromConversationId } = await import("../src/lib/elevenLabsPostCall");
+  const f = transferFixture();
+  const id = "conv_transferalertpostcall";
+  f.receipt.conversation_id = id;
+  providerFixtures.set(id, f.receipt);
+  const alert = createAlertStub();
+  const writes: any[] = [];
+  try {
+    assert.equal(await processPostCallOutcomeFromConversationId(id, {
+      postSheetUpdate: async payload => { writes.push(payload); }, requestQueueRefill: async () => {},
+      callbackAlerts: { enqueue: alert.enqueue, settle: alert.settle },
+    }), true);
+    assert.deepEqual(alert.seen, [true, id]);
+    assert.equal(writes.some(x => x.callbackRequested === "yes"), false);
+    assert.equal(writes.some(x => x.voiceNotes?.includes("CODEX_VOICE_TRANSFER_OPPORTUNITY_REVIEW_V1")), false);
+  } finally { providerFixtures.delete(id); }
+  function createAlertStub() {
+    const seen: unknown[] = [];
+    return { seen, enqueue: async (input: { liveTransfer?: true }) => { seen.push(input.liveTransfer); return "awaiting_final"; },
+      settle: async (conversationId: string) => { seen.push(conversationId); return "accepted"; } };
+  }
+});
 test('explicit parser-cancellation recovery reuses the original claim and sends once through the original template', async()=>{
   const {createVoiceCallbackAlertService}=await import('../src/lib/voiceCallbackAlerts');
   const f=fixture(),service=createVoiceCallbackAlertService(f.deps);

@@ -97,6 +97,31 @@ export function hasLiveTransferToolCall(transcript: TransferConsentTranscriptIte
   return getLiveTransferToolIndex(transcript) !== -1;
 }
 
+// Owner notification evidence only. Never authorizes a call or a transfer.
+export function getAcceptedLiveTransferOffer(
+  transcript: TransferConsentTranscriptItem[], isLive: (message: string) => boolean,
+): { offer: string; reply: string } | undefined {
+  let offer = "";
+  let accepted: { offer: string; reply: string } | undefined;
+  for (const turn of transcript) {
+    if (!turn.message || !/[\p{L}\p{N}]/u.test(turn.message)) continue;
+    if (isAssistantRole(turn.role)) {
+      offer = /(?:^|[.!?]\s+)would you like me to (?:see|check) if yoni\b[^.!?]{0,100}\b(?:join (?:this|the) call|speak with you) (?:right )?now\?$/i.test(turn.message.trim()) ? turn.message : "";
+    } else if (turn.role === "user") {
+      const message = turn.message;
+      if (isLive(message)) {
+        const normalized = normalizeText(message);
+        if (/\b(?:cancel|never mind|nevermind|not interested|no thanks|not now|(?:don't|do not) (?:call|connect|transfer|contact)|(?:only|just) (?:email|text|send)|(?:email|text) (?:me|us) instead|(?:i'll|i will) call you)\b/.test(normalized) ||
+            (offer && /^(?:no|nope)[.! ]*$/.test(normalized))) accepted = undefined;
+        else if (offer && !hasAmbiguousOrConflictingSignal(message) &&
+          (isSimplePositiveReply(message) || /^(?:sure[, ]+yes|yes[, ]+sure)[.!]?$/.test(normalized))) accepted = { offer, reply: message };
+      }
+      offer = "";
+    }
+  }
+  return accepted;
+}
+
 /** Historical reporting only. This is never used to authorize a transfer. */
 export function getLiveTransferAvailabilityEvidence(transcript: TransferConsentTranscriptItem[]): {
   initialConsent: boolean;

@@ -4,6 +4,16 @@ Current production script revision is r37. The owner ended the 50/50 experiment 
 and selected v4 Turbo for all new conversations. This is an owner decision, not a proven
 statistical winner. Earlier releases and the closed comparison remain historical and are never pooled.
 
+## December 11: R37 accepted live-transfer owner alerts
+
+Final outbound receipts with a clear yes to the completed live-transfer offer
+use the original hot-lead email layout whether or not the provider connected the
+call. This shares the callback outbox's per-conversation send claim and SMTP
+acceptance check. An alert is not a scheduled callback, permission to redial,
+or proof that the owner spoke to the lead. Earlier calls are not automatically
+backfilled; the owner approved one email-only recovery for Robert Los, row 7492.
+No provider settings, consent gates, schedules or R37 pins changed.
+
 ## December 10 R37 verifier compatibility
 
 The R37 production verifier recognizes the exact provider GET values

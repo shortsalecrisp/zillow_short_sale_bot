@@ -17,7 +17,7 @@ import { notifyMissingHandoffReview, type MissingHandoffReview } from "./voiceHa
 import { getElevenLabsCallContextByConversationId } from "./elevenLabsCallContext";
 import { buildVoicePerformanceLog } from "./elevenLabsPerformanceLog";
 import { isExplicitServiceRefusalText } from "./elevenLabsServiceRefusal";
-import { hasClearLiveTransferConsent, isMisfiredLiveTransferRequest } from "./elevenLabsTransferConsent";
+import { getAcceptedLiveTransferOffer, hasClearLiveTransferConsent, isMisfiredLiveTransferRequest } from "./elevenLabsTransferConsent";
 import { looksLikeCallEndingRequest, looksLikeDoNotCall } from "./elevenLabsDoNotCall";
 import { completedMailboxGreetings, hasReciprocalListingConversation, hasScreeningMailboxHandoff, hasTerminalCarrierUnavailable, hasTerminalGoogleCallAssistUnavailable, hasTerminalMailboxDeliveryFailure, hasTerminalRecordedMailbox, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isCompletedRecordedMailboxGreeting, isRecordingOrScreeningArtifact, isRecordingTimerEvent, isScreeningNameEcho } from "./elevenLabsRecordingState";
 import { requestInfoEmailApproval } from "./requestInfoEmailApproval";
@@ -1005,6 +1005,14 @@ export function getMissingHandoffReview(conversation: ElevenLabsConversation): M
     offer = "";
   }
   return review;
+}
+
+export function getAcceptedLiveTransferNotification(conversation: ElevenLabsConversation) {
+  if (conversation.status !== "done" || !(Number(conversation.metadata?.call_duration_secs) > 0) ||
+      shouldTreatAsDoNotCall(conversation) || shouldTreatAsCallEndedByRequest(conversation)) return undefined;
+  const live = new Set(liveContactMessages(conversation));
+  const acceptance = getAcceptedLiveTransferOffer(conversation.transcript ?? [], message => live.has(message));
+  return acceptance ? { ...acceptance, connected: hasSuccessfulTransfer(conversation) } : undefined;
 }
 
 function liveContactMessages(conversation: ElevenLabsConversation): string[] {
@@ -2906,6 +2914,14 @@ async function processPostCallOutcomeForConversationUnlocked(
   }
 
   const transferCompleted = hasSuccessfulTransfer(conversation);
+  const transferAlert = getAcceptedLiveTransferNotification(conversation);
+  if (transferAlert) {
+    const alerts = options.callbackAlerts ?? voiceCallbackAlerts;
+    await alerts.enqueue({ conversationId, rowNumber: metadata.rowNumber, callAttemptNumber: metadata.callAttemptNumber,
+      agentName: metadata.fullName, phone: metadata.requestedPhone, listingAddress: metadata.listingAddress,
+      testMode: metadata.testMode, providerProofCall: metadata.providerProofCall, liveTransfer: true });
+    await alerts.settle(conversationId);
+  }
   if (terminalCallResult && (terminalCallResult === "do_not_call" || !transferCompleted)) {
     if (conversation.status !== "done" && conversation.status !== "failed") return false;
     const outcome = terminalCallResult === "apparent_human_early_exit" &&
@@ -2973,9 +2989,9 @@ async function processPostCallOutcomeForConversationUnlocked(
       return false;
     }
     const updates = buildVoiceContactOutcomeUpdates(contactResult, conversation);
-    const handoffReview = contactResult === "interested_followup_review" ? getMissingHandoffReview(conversation) : undefined;
+    const handoffReview = contactResult === "interested_followup_review" && !transferAlert ? getMissingHandoffReview(conversation) : undefined;
     const outcome = updates.responseStatus!;
-    await persistVoiceContactOutcome({
+    await (options.postSheetUpdate ?? persistVoiceContactOutcome)({
       rowNumber: metadata.rowNumber,
       callAttemptNumber: metadata.callAttemptNumber,
       ...updates,

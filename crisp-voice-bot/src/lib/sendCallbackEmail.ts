@@ -13,7 +13,7 @@ export type CallbackEmailInput = {
   conversationTranscript?: string;
   conversationId?: string;
   callbackTime?: string;
-  handoffType?: "Callback Request" | "Information Request";
+  handoffType?: "Callback Request" | "Information Request" | "Live Transfer Connected" | "Live Transfer Not Connected";
   details?: string;
 };
 
@@ -59,13 +59,16 @@ export function buildCallbackEmailMessage({
     conversationDescription?.trim() ||
     "No conversation transcript available.";
   const effectiveSubject = subject ?? `NEW LEAD 🔥 - SCHEDULED CALLBACK - ${agentName}`;
+  const introduction = handoffType === "Live Transfer Connected"
+    ? "We have a new lead interested in your services. The live transfer connected."
+    : "We have a new lead interested in your services, and a manual follow-up is now needed.";
   const scheduledTimeLine = handoffType === "Callback Request" ? `Scheduled Time: ${effectiveCallbackTime}\n` : "";
   const scheduledTimeHtml =
     handoffType === "Callback Request"
       ? `<strong>Scheduled Time:</strong> ${escapeHtml(effectiveCallbackTime)}<br>\n`
       : "";
 
-  const text = `We have a new lead interested in your services, and a manual follow-up is now needed.
+  const text = `${introduction}
 
 Handoff Type: ${handoffType}
 ${scheduledTimeLine}Agent Name: ${agentName}
@@ -77,7 +80,7 @@ ${safeConversationId ? `Conversation ID: ${safeConversationId}\n` : ""}${playbac
 Full Convo:
 ${fullConversation}`;
 
-  const html = `<p>We have a new lead interested in your services, and a manual follow-up is now needed.</p>
+  const html = `<p>${introduction}</p>
 <p><strong>Handoff Type:</strong> ${escapeHtml(handoffType)}<br>
 ${scheduledTimeHtml}<strong>Agent Name:</strong> ${escapeHtml(agentName)}<br>
 <strong>Phone:</strong> ${escapeHtml(formattedPhone)}<br>
