@@ -36,6 +36,7 @@ function transferFixture(connected = false, withTool = true) {
   const f = fixture();
   f.row[32] = "2026-12-14T14:20:00Z";
   f.row[33] = connected ? "live_transfer_completed" : "interested_followup_review";
+  if (!connected) f.row[9] = "Interested - follow-up needs review; no callback consent";
   f.row[37] = f.row[38] = "";
   f.receipt.metadata.start_time_unix_secs = f.receipt.metadata.accepted_time_unix_secs = Date.parse(f.row[32]) / 1000;
   f.receipt.analysis.transcript_summary = "";
@@ -91,6 +92,12 @@ test("transfer and callback consent on one call are combined; old review claims 
   await alert.enqueue({ ...identity, liveTransfer: true });
   assert.equal(await alert.settle(identity.conversationId), "held");
   assert.equal(held.sent.length, 0);
+  const suppressed = transferFixture();
+  suppressed.row[12] = "No callback";
+  const protectedAlert = createVoiceCallbackAlertService(suppressed.deps);
+  await protectedAlert.enqueue({ ...identity, liveTransfer: true });
+  assert.equal(await protectedAlert.settle(identity.conversationId), "held");
+  assert.equal(suppressed.sent.length, 0);
 });
 
 test("post-call enqueues a clear failed transfer without writing a callback or sending a legacy review alert", async () => {

@@ -52,9 +52,13 @@ async function readRow(rowNumber: number): Promise<unknown[]> {
   return result.data.values?.[0] ?? [];
 }
 
-function holdReason(row: unknown[]): string | undefined {
+function holdReason(row: unknown[], liveTransfer = false): string | undefined {
   if (getVoicePhoneAttemptIdentity(row).reviewReason) return "phone_identity_review";
-  const preferences = [row[9], row[12], row[13], row[28], row[33], row[40]].map(normalizeString);
+  const response = normalizeString(row[9]);
+  // This exact generated review label records the absence of a separate
+  // callback request, not a caller's instruction to avoid all contact.
+  const responsePreference = liveTransfer && response === "Interested - follow-up needs review; no callback consent" ? "" : response;
+  const preferences = [responsePreference, row[12], row[13], row[28], row[33], row[40]].map(normalizeString);
   if (normalizeString(row[10]) === "R" || preferences.some(looksLikeDoNotCall) ||
       /\b(?:opt.?out|do.?not.?call|cancel(?:led)? (?:the |that |my )?callback|no callback|email only)\b/i.test(preferences.join(" "))) return "superseding_suppression";
   if (!["yes", "true", "1"].includes(normalizeString(row[37]).toLowerCase()) &&
@@ -132,18 +136,24 @@ export function createVoiceCallbackAlertService(deps: CallbackAlertDependencies 
     }
   }
 
-  async function settle(conversationId: string, recovery?: CancelledCallbackRecovery): Promise<string> {
+  async function settle(conversationId: string, recovery?: CancelledCallbackRecovery, recoverHeldTransfer = false): Promise<string> {
     const key = PREFIX + conversationId;
     return lock(key, async () => {
       let state = await read(key);
       if (!state) return "not_queued";
       validate(state, conversationId);
+      const approvedHistoricalTransfer = state.liveTransfer && state.rowNumber === APPROVED_TRANSFER_RECOVERY.rowNumber &&
+        conversationId === APPROVED_TRANSFER_RECOVERY.conversationId;
+      // This exact hold occurs before any SMTP claim. Never reopen a send
+      // that was accepted or could have reached the mail provider.
+      const preSendTransferRecovery = recoverHeldTransfer && approvedHistoricalTransfer &&
+        state.status === "held" && state.reason === "superseding_suppression";
       const cancelledConsentRecovery = Boolean(recovery && state.status === "cancelled" && state.reason === "no_current_live_callback_consent");
       if (cancelledConsentRecovery && (recovery!.conversationId !== conversationId || recovery!.rowNumber !== state.rowNumber ||
           normalizePhoneToE164(recovery!.phone) !== state.phone || recovery!.messageId !== state.messageId)) {
         throw new Error("Cancelled callback recovery identity mismatch");
       }
-      if (state.status !== "awaiting_final" && !cancelledConsentRecovery) return state.status;
+      if (state.status !== "awaiting_final" && !cancelledConsentRecovery && !preSendTransferRecovery) return state.status;
       const activation = await policy();
       if (!activation) return "awaiting_activation";
       if (!Number.isFinite(Date.parse(activation.activatedAt))) throw new Error("Invalid callback alert activation policy");
@@ -158,8 +168,6 @@ export function createVoiceCallbackAlertService(deps: CallbackAlertDependencies 
       }
       const classifier = await import("./elevenLabsPostCall");
       const consent = classifier.getExplicitCallbackConsent(receipt);
-      const approvedHistoricalTransfer = state.liveTransfer && state.rowNumber === APPROVED_TRANSFER_RECOVERY.rowNumber &&
-        conversationId === APPROVED_TRANSFER_RECOVERY.conversationId;
       const transfer = !cancelledConsentRecovery && (approvedHistoricalTransfer || Number(receipt.metadata?.start_time_unix_secs) * 1000 >= TRANSFER_NOTIFICATION_START)
         ? classifier.getAcceptedLiveTransferNotification(receipt) : undefined;
       if (!consent && !transfer) return (await save(key, state, { status: "cancelled", reason: "no_current_live_callback_consent" })).status;
@@ -175,7 +183,7 @@ export function createVoiceCallbackAlertService(deps: CallbackAlertDependencies 
       const proof = { conversationId, phone: state.phone, fullName: state.agentName, listingAddress: state.listingAddress };
       try { verifyVoiceTerminalReceipt(state.rowNumber, row, state.callAttemptNumber, proof, receipt); }
       catch { return (await save(key, state, { status: "held", reason: "current_phone_row_attempt_receipt_mismatch" })).status; }
-      const held = holdReason(row);
+      const held = holdReason(row, Boolean(transfer));
       if (held) return (await save(key, state, { status: "held", reason: held })).status;
       if (await inboundBlocked(state.phone)) return "awaiting_final";
       // Explicit recovery is limited to a proven parser cancellation. Reuse the
@@ -229,7 +237,7 @@ export function createVoiceCallbackAlertService(deps: CallbackAlertDependencies 
         const latest = await (deps.row ?? readRow)(state!.rowNumber);
         try { verifyVoiceTerminalReceipt(state!.rowNumber, latest, state!.callAttemptNumber, proof, receipt); }
         catch { return false; }
-        return !holdReason(latest) && !await inboundBlocked(state!.phone);
+        return !holdReason(latest, Boolean(transfer)) && !await inboundBlocked(state!.phone);
       };
       const result = await deliver(key, state, { ...message, messageId: state.messageId }, current);
       logger.info("Phone hot lead owner alert reconciled", { conversationId, rowNumber: state.rowNumber,
@@ -314,7 +322,7 @@ export function createVoiceCallbackAlertService(deps: CallbackAlertDependencies 
     if (identity.agentName !== "Robert Los") throw new Error("The approved recovery row no longer belongs to Robert Los");
     verifyVoiceTerminalReceipt(rowNumber, row, 1, { ...identity, fullName: identity.agentName }, receipt);
     await enqueue(identity);
-    return settle(conversationId);
+    return settle(conversationId, undefined, true);
   }
   return { enqueue, settle, recover, recoverCancelledConsent, recoverRobertTransfer, selfTest, activate, health };
 }
