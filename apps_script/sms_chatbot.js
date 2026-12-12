@@ -4952,7 +4952,9 @@ function isFinalCourtesyReply_(text) {
   const patterns = [
     /^thx$/,
     /^thanks$/,
+    /^thanks yoni$/,
     /^thank you$/,
+    /^thank you yoni$/,
     /^thankyou$/,
     /^ok$/,
     /^okay$/,
@@ -6146,6 +6148,9 @@ function extractRelativeTimeWindow_(text, keyword) {
   return match ? normalizeTimePhrase_(match[0]) : "";
 }
 
+const SMS_CHATBOT_OPENAI_MODEL = "gpt-5.4-mini";
+const SMS_CHATBOT_OPENAI_FALLBACK_MODEL = "gpt-4o-mini";
+
 function getAiDecision_(rowInfo, inboundText) {
   const props = PropertiesService.getScriptProperties();
   const apiKey = props.getProperty("OPENAI_API_KEY");
@@ -6173,7 +6178,7 @@ function getAiDecision_(rowInfo, inboundText) {
   };
 
   const requestBody = {
-    model: "gpt-5-mini",
+    model: SMS_CHATBOT_OPENAI_MODEL,
     input: [
       { role: "system", content: [{ type: "input_text", text: systemPrompt }] },
       { role: "user", content: [{ type: "input_text", text: JSON.stringify(userPayload) }] }
@@ -6201,7 +6206,7 @@ function getAiDecision_(rowInfo, inboundText) {
     }
   };
 
-  const resp = UrlFetchApp.fetch("https://api.openai.com/v1/responses", {
+  const options = {
     method: "post",
     contentType: "application/json",
     headers: {
@@ -6209,10 +6214,26 @@ function getAiDecision_(rowInfo, inboundText) {
     },
     payload: JSON.stringify(requestBody),
     muteHttpExceptions: true
-  });
+  };
 
-  const code = resp.getResponseCode();
-  const raw = resp.getContentText();
+  let resp = UrlFetchApp.fetch("https://api.openai.com/v1/responses", options);
+  let code = resp.getResponseCode();
+  let raw = resp.getContentText();
+  if (code === 404) {
+    let modelMissing = false;
+    try {
+      const error = JSON.parse(raw).error;
+      modelMissing = !!error && error.code === "model_not_found";
+    } catch (parseError) {
+      // A non-JSON error does not confirm that the model is unavailable.
+    }
+    if (modelMissing) {
+      options.payload = JSON.stringify(Object.assign({}, requestBody, {model: SMS_CHATBOT_OPENAI_FALLBACK_MODEL}));
+      resp = UrlFetchApp.fetch("https://api.openai.com/v1/responses", options);
+      code = resp.getResponseCode();
+      raw = resp.getContentText();
+    }
+  }
 
   if (code < 200 || code >= 300) {
     throw new Error("OpenAI API error " + code + ": " + raw);

@@ -12,7 +12,7 @@ export function smsHarness(overrides = {}, options = {}) {
   const values = new Map();
   const props = {getProperty: k => values.get(k) ?? null, setProperty: (k,v) => values.set(k,v),
     deleteProperty: k => values.delete(k), getProperties: () => Object.fromEntries(values)};
-  const context = {state, effects, options, console, PropertiesService: {getScriptProperties: () => props},
+  const context = {state, effects, options, console, UrlFetchApp: options.urlFetch, PropertiesService: {getScriptProperties: () => props},
     LockService: {getScriptLock: () => ({tryLock: () => true, releaseLock() {}})},
     Session: {getScriptTimeZone: () => 'America/New_York'},
     Utilities: {getUuid: () => crypto.randomUUID(), sleep() {},
@@ -45,7 +45,7 @@ export function smsHarness(overrides = {}, options = {}) {
     sendAgentInfoEmail_=()=>{throw new Error('Unapproved live email path');};
     isInfoEmailApprovalRequired_=()=>true;
     syncWarmInfoOpportunityRows_=()=>{};
-    getAiDecision_=()=>{throw new Error('MODEL_FALLBACK_REQUIRED');};
+    if (!options.urlFetch) getAiDecision_=()=>{throw new Error('MODEL_FALLBACK_REQUIRED');};
     getPendingFeeReplyStageV3_=()=>options.pendingFeeStage||'';
   `, context);
   let sequence = 0;
