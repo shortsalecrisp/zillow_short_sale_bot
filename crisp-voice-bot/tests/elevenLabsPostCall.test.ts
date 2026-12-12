@@ -42,6 +42,31 @@ test("named professional office and acknowledged live identity mismatch are dist
   assert.notEqual(terminal([user("Alec Rutherford."), wrong, user("No, this is Alex Sample.")]), "wrong_contact");
 });
 
+test("named mailbox variants and clear office and listing corrections survive generic hangup labels", async () => {
+  const { getAuthoritativeTerminalCallResult } = await import("../src/lib/elevenLabsPostCall");
+  const expected = { firstName: "Alex", lastName: "Sample", fullName: "Alex Sample" };
+  const user = (message: string) => ({role: "user", message});
+  const agent = (message: string) => ({role: "agent", message});
+  const terminal = (transcript: Array<{role: string; message: string}>, attempt = 1) =>
+    getAuthoritativeTerminalCallResult({status: "done", has_user_audio: true, transcript}, attempt, expected);
+  for (const msg of [
+    "Hello, and thank you for calling Alex Sample, your Realtor. I'm sorry that I've missed your call, but if you leave me a message, I'll return your call as soon as possible.",
+    "Hello, and thank you so much for choosing the Alex Sample Team. Please leave me a message, and I will call you back as soon as I'm able. Make it a fantastic day.",
+    "Hi, you've reached Alex Sample. I can't come to the phone right now. Leave me a message and I'll call you back. Thanks.",
+  ]) {
+    assert.equal(terminal([user(msg)]), "voicemail_reached");
+    assert.equal(terminal([user(msg)], 2), "voicemail_reached_final_attempt");
+    assert.notEqual(terminal([user(msg),agent("Hello?"),user("Yes, I'm here. What is this about?")]), "voicemail_reached");
+  }
+  const opener = agent("Hi, this is Maya with Crisp Short Sales. We help with...");
+  assert.equal(terminal([user("Example Selling Houses, this is Casey."),opener]), "gatekeeper_admin_early_exit");
+  assert.notEqual(terminal([user("Hello, this is Casey."),opener]), "gatekeeper_admin_early_exit");
+  const question = agent("Do you have the listing at that address?");
+  const correction = agent("Sorry, I reached the wrong contact. Thanks for correcting me.");
+  assert.equal(terminal([question,user("Uh, no, I do not."),correction]), "wrong_contact");
+  assert.notEqual(terminal([question,user("No, I do not need your help."),correction]), "wrong_contact");
+});
+
 test("final screening, mailbox, carrier, and reciprocal conversation evidence controls outcome and metrics", async () => {
   const { getAuthoritativeTerminalCallResult, getExplicitCallbackConsent, buildVoiceResponseStatus } =
     await import("../src/lib/elevenLabsPostCall");

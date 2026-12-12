@@ -460,6 +460,9 @@ export function comparisonV4MailboxReleaseBody(agent, { matched, reconcileR37Con
   normalizeR35BodyDefaults(body);
   omitExactReadbackDefaults(body, mailboxBodyReadbackDefaults, matched);
   if (reconcileR37Conditions) {
+    omitExactReadbackDefaults(body, [
+      [['conversation_config', 'agent', 'prompt', 'enable_deferred_tool_loading'], false],
+    ], matched);
     const paths = Object.entries(r37ConditionReadbackPaths).flatMap(([condition, edgeIds]) =>
       edgeIds.flatMap(edgeId => [
         [['workflow', 'edges', edgeId, condition, 'source'], 'manual'],

@@ -1559,14 +1559,14 @@ export function shouldTreatAsWrongListingContact(
   for (let index = 0; index < messages.length; index += 1) {
     const item = messages[index];
     if ((item.role !== "assistant" && item.role !== "agent") ||
-        !/\bis\b.{1,140}\byour listing\?/i.test(item.message ?? "")) continue;
+        !/\b(?:is\b.{1,140}\byour listing|do you have the listing at (?:that|this) address)\?/i.test(item.message ?? "")) continue;
     const answerIndex = messages.slice(index + 1).findIndex((next) =>
       next.role === "user" && typeof next.message === "string" && hasMeaningfulSpokenContent(next.message));
     if (answerIndex < 0) continue;
     const absoluteAnswerIndex = index + 1 + answerIndex;
     const answer = normalizeText(messages[absoluteAnswerIndex].message ?? "")
       .replace(/[.!?]+/g, " ").replace(/\s+/g, " ").trim();
-    if (!/^(?:no|nope|not mine|not ours|that is not mine|that's not mine)$/.test(answer)) continue;
+    if (!/^(?:(?:uh|um),? )?(?:no(?:,? i (?:do not|don't))?|nope|not mine|not ours|that is not mine|that's not mine)$/.test(answer)) continue;
     const acknowledgment = messages.slice(absoluteAnswerIndex + 1).find((next) =>
       (next.role === "assistant" || next.role === "agent") &&
       typeof next.message === "string" && hasMeaningfulSpokenContent(next.message));
@@ -2269,8 +2269,10 @@ export function hasLiveHumanGatekeeperEvidence(
   const namedOfficePickup = transcript.some((item, index) => {
     if (index <= lastScreeningIndex || item.role !== "user" || typeof item.message !== "string") return false;
     const text = normalizeText(item.message);
-    const pickup = text.match(/^(?:thank you for calling|welcome to)\s+(.{2,80}?)[.!?]\s*this is\s+([a-z][a-z'-]*)[.!?, ]+\s*how (?:can|may) i help (?:you|ya)[?.! ]*$/);
-    if (!pickup || /\b(?:voicemail|leave (?:a |your )?message|recorded|automated)\b/.test(text)) return false;
+    const pickup = text.match(/^(?:thank you for calling|welcome to)\s+(.{2,80}?)[.!?]\s*this is\s+([a-z][a-z'-]*)[.!?, ]+\s*how (?:can|may) i help (?:you|ya)[?.! ]*$/) ??
+      (expected && text.match(/^([a-z][a-z0-9 '&-]{2,79}),\s*this is\s+([a-z][a-z'-]*)[.! ]*$/));
+    if (!pickup || /^(?:hello|hi|hey|good (?:morning|afternoon|evening)|yes|yeah|sure|okay|speaking)$/.test(pickup[1]) ||
+        /\b(?:voicemail|leave (?:a |your )?message|recorded|automated)\b/.test(text)) return false;
     if (expected && nameSoundsSimilar(pickup[2], expected)) return false;
     return transcript.slice(index + 1).some(next =>
       (next.role === "assistant" || next.role === "agent") &&

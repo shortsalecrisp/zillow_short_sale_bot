@@ -263,8 +263,14 @@ export function isCompletedPersonalVoicemailGreeting(message: string): boolean {
     /\b(?:please |feel free to )?(?:send me a text or leave me a voicemail|leave me a voicemail or send me a text)\b/.test(text) && hasEnding;
   const recordedAtTone = /\b(?:leave (?:me |us )?(?:a |your )?(?:(?:brief|detailed|quick) )?(?:message|voicemail)(?: (?:at|after) the (?:tone|beep)|,? please do so (?:at|after) the (?:tone|beep)))\b/.test(text);
   const recordedSignoff = /\b(?:bye(?:-bye)?|goodbye|thanks for calling|thank you(?: very much)?|have a (?:good|great|nice|wonderful) day)[.! ]*$/.test(text);
+  const namedReturnGreeting =
+    /^(?:(?:hi|hello|hey)[.!?, ]+(?:and )?)?(?:(?:thank you|thanks)(?: so much)? for (?:calling|choosing)|you(?:'ve| have) reached)\s+[a-z]/.test(text) &&
+    recordedInvitation &&
+    /\bi(?:'ll| will) (?:call you back|return your call|get back to you)\b/.test(text) &&
+    /\b(?:missed your call|(?:cannot|can't|unable to) come to the phone|as soon as (?:i(?:'m| am) able|possible))\b/.test(text) &&
+    /\b(?:as soon as (?:possible|i(?:'m| am) able)|thanks|(?:have|make it) a (?:good|great|nice|fantastic) day)[.! ]*$/.test(text);
   return textOrVoicemail || officeGreeting || standardPersonal || completedReturnGreeting || awayFromPhoneGreeting ||
-    compactGreeting || reachedMailbox || (structuredOpening && !/\.{2,}|…/.test(text) &&
+    compactGreeting || reachedMailbox || namedReturnGreeting || (structuredOpening && !/\.{2,}|…/.test(text) &&
       ((recordedInvitation && hasAwayContext && hasReturnContext && hasEnding) || (recordedAtTone && recordedSignoff)));
 }
 

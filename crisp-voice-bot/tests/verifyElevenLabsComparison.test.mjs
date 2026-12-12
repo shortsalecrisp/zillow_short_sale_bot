@@ -67,6 +67,26 @@ test('R37 strips only the approved exact condition metadata from the GET shape',
   }
 });
 
+test('R37 normalizes only the approved disabled deferred tool loading field', () => {
+  const original = fixture();
+  const current = structuredClone(original);
+  const prompt = current.conversation_config.agent.prompt;
+  prompt.enable_deferred_tool_loading = false;
+  const matched = [];
+  const normalize = agent => validator.comparisonV4MailboxReleaseBody(agent, {reconcileR37Conditions: true, matched});
+  assert.deepEqual(normalize(current), normalize(original));
+  assert.deepEqual(matched, ['conversation_config.agent.prompt.enable_deferred_tool_loading']);
+  assert.equal(prompt.enable_deferred_tool_loading, false);
+  assert.notDeepEqual(validator.comparisonV4MailboxReleaseBody(current), normalize(original));
+  for (const value of [true, null, 0, 'false']) {
+    prompt.enable_deferred_tool_loading = value;
+    assert.notDeepEqual(normalize(current), normalize(original));
+  }
+  prompt.enable_deferred_tool_loading = false;
+  prompt.other_default = false;
+  assert.notDeepEqual(normalize(current), normalize(original));
+});
+
 test('r35 verification reconciles only the exact provider readback shapes', () => {
   const baseline = [fixture(), fixture(1)];
   for (const [i, agent] of baseline.entries()) {
