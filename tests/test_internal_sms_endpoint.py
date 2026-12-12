@@ -4140,6 +4140,40 @@ def test_sms_contract_courtesy_after_closeout_never_reopens(monkeypatch):
     substantive = module._sms_fast_decision(row, "Will do, and can you send the website?")
     assert substantive["block_reply"] is False
 
+    personalized = module._sms_fast_decision(row, "Thanks Yoni!!")
+    assert personalized["preserve_existing_state"] is True
+    assert personalized["block_reply"] is True
+    assert personalized["handoff_needed"] is False
+    assert not module._sms_is_final_courtesy("Thanks Yoni, can you call tomorrow?")
+    assert module._sms_is_opt_out("Thanks Yoni, please stop texting me")
+
+
+@pytest.mark.parametrize("status,code,expected_fallback", [
+    (404, "model_not_found", True),
+    (404, "not_found", False),
+    (429, "rate_limit_exceeded", False),
+    (500, "model_not_found", False),
+    (None, None, False),
+])
+def test_sms_openai_fallback_requires_definitive_model_rejection(monkeypatch, status, code, expected_fallback):
+    module, _sheet, _sender = _import_webhook_server(monkeypatch, sender_result=FakeSendResult())
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-token")
+    requested = []
+
+    def post(_url, *, json, **_kwargs):
+        requested.append(json["model"])
+        if len(requested) > 1:
+            return types.SimpleNamespace(status_code=200, json=lambda: {"output_text": '{"reply_text":"Synthetic reply"}'})
+        if status is None:
+            raise module.requests.Timeout("synthetic timeout")
+        return types.SimpleNamespace(status_code=status, text="synthetic error", json=lambda: {"error": {"code": code}})
+
+    monkeypatch.setattr(module.requests, "post", post)
+    result = module._sms_openai_decision({}, "Can you explain?")
+    assert requested == (["gpt-5.4-mini", "gpt-4o-mini"] if expected_fallback else ["gpt-5.4-mini"])
+    assert result["reply_text"] == ("Synthetic reply" if expected_fallback else "")
+    assert result["handoff_needed"] is not expected_fallback
+
 
 def test_sms_contract_answer_acknowledgment_preserves_closed_state_without_handoff(monkeypatch):
     module, _sheet, _sender = _import_webhook_server(

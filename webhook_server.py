@@ -121,7 +121,8 @@ TASKER_TRANSPORT_HEALTH_URL = os.getenv(
     "TASKER_TRANSPORT_HEALTH_URL",
     "https://script.google.com/macros/s/AKfycbxkazqXh3kku3L9dVG2DkTqSt4BEIEg0z4kalAHPTeeNShrtlG8ZK5nKew9iM7rRBWK/exec",
 ).strip()
-SMS_CHATBOT_OPENAI_MODEL = os.getenv("SMS_CHATBOT_OPENAI_MODEL", "gpt-5-mini")
+SMS_CHATBOT_OPENAI_MODEL = "gpt-5.4-mini"
+SMS_CHATBOT_OPENAI_FALLBACK_MODEL = "gpt-4o-mini"
 SMS_CHATBOT_OPENAI_TIMEOUT_SECONDS = float(os.getenv("SMS_CHATBOT_OPENAI_TIMEOUT_SECONDS", "25"))
 CRISP_SUPPORT_ACTIVE_FILE_URL = os.getenv(
     "CRISP_SUPPORT_ACTIVE_FILE_URL",
@@ -5454,7 +5455,9 @@ def _sms_is_final_courtesy(value: Any) -> bool:
     return text in {
         "thx",
         "thanks",
+        "thanks yoni",
         "thank you",
+        "thank you yoni",
         "thankyou",
         "ok",
         "okay",
@@ -6425,7 +6428,6 @@ def _sms_openai_decision(row_obj: Dict[str, str], inbound_text: str) -> Dict[str
         "latest_inbound_message": inbound_text,
     }
     request_body = {
-        "model": SMS_CHATBOT_OPENAI_MODEL,
         "input": [
             {"role": "system", "content": [{"type": "input_text", "text": system_prompt}]},
             {"role": "user", "content": [{"type": "input_text", "text": _sms_json(user_payload)}]},
@@ -6461,12 +6463,22 @@ def _sms_openai_decision(row_obj: Dict[str, str], inbound_text: str) -> Dict[str
         },
     }
     try:
-        response = requests.post(
-            "https://api.openai.com/v1/responses",
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-            json=request_body,
-            timeout=SMS_CHATBOT_OPENAI_TIMEOUT_SECONDS,
-        )
+        for model in (SMS_CHATBOT_OPENAI_MODEL, SMS_CHATBOT_OPENAI_FALLBACK_MODEL):
+            response = requests.post(
+                "https://api.openai.com/v1/responses",
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json={**request_body, "model": model},
+                timeout=SMS_CHATBOT_OPENAI_TIMEOUT_SECONDS,
+            )
+            if model != SMS_CHATBOT_OPENAI_MODEL or response.status_code != 404:
+                break
+            try:
+                model_missing = response.json()["error"]["code"] == "model_not_found"
+            except (ValueError, KeyError, TypeError):
+                model_missing = False
+            if not model_missing:
+                break
+            logger.warning("sms-chatbot: primary model unavailable; using approved fallback")
         if response.status_code < 200 or response.status_code >= 300:
             raise RuntimeError(f"OpenAI API error {response.status_code}: {response.text[:500]}")
         parsed = response.json()

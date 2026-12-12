@@ -27,6 +27,42 @@ const answer = (text, row = {}, options = {}) => {
   return {h, r: h.incoming(text)};
 };
 
+test('personalized courtesy in a closed thread stays silent before model generation', () => {
+  const h = smsHarness({ai_state: 'done', mailshake_status: 'R', call_booking_status: 'closed_no_interest'});
+  const result = h.incoming('Thanks Yoni!!');
+  assert.equal(result.should_reply, false);
+  assert.equal(result.handoff_needed, false);
+  assert.equal(h.effects.length, 0);
+  assert.equal(h.evaluate('isFinalCourtesyReply_("Thanks Yoni, can you call tomorrow?")'), false);
+  assert.equal(h.evaluate('isFinalCourtesyReply_("Thanks Yoni, please stop texting me")'), false);
+});
+
+test('Apps Script falls back once only after model_not_found', () => {
+  for (const [status, code] of [[404, 'model_not_found'], [404, 'not_found'], [429, 'model_not_found'], [null, 'timeout']]) {
+    const models = [];
+    const urlFetch = {fetch(_url, options) {
+      models.push(JSON.parse(options.payload).model);
+      if (models.length > 1) {
+        return {getResponseCode: () => 200, getContentText: () => JSON.stringify({
+          output: [{content: [{type: 'output_text', text: '{"reply_text":"Synthetic reply"}'}]}],
+        })};
+      }
+      if (status === null) throw new Error('synthetic timeout');
+      return {getResponseCode: () => status, getContentText: () => JSON.stringify({error: {code}})};
+    }};
+    const h = smsHarness({}, {urlFetch});
+    h.props.setProperty('OPENAI_API_KEY', 'synthetic-token');
+    const run = () => h.evaluate('getAiDecision_({rowObj: state}, "Can you explain?")');
+    if (status === 404 && code === 'model_not_found') {
+      assert.equal(run().reply_text, 'Synthetic reply');
+      assert.deepEqual(models, ['gpt-5.4-mini', 'gpt-4o-mini']);
+    } else {
+      assert.throws(run, /OpenAI API error|synthetic timeout/);
+      assert.deepEqual(models, ['gpt-5.4-mini']);
+    }
+  }
+});
+
 test('narrow bank compensation questions get the direct approved answer', () => {
   const expected = 'No—the bank does not compensate me. My fee is a flat $5,000 paid by the buyer at closing only if the deal closes. There is no fee to you or the seller, and I do not take anything from your commission.';
   for (const text of ['Out of curiosity, would you be compensated through the bank?', 'Does the lender pay you?']) {
