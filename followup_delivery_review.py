@@ -5,6 +5,8 @@ import re
 from collections import Counter
 from datetime import datetime, timezone
 
+from followup_comparison import VERSION, assigned_arm, delivery_arm, is_prospective
+
 
 def digits(value):
     return re.sub(r"\D", "", str(value or ""))[-10:]
@@ -64,6 +66,70 @@ def _initial_readback(row, receipt, same, parse_time, id_counts):
                         for h in history)):
             return True
     return False
+
+
+def _later_bot_receipt(row, same, after, parse_time, id_counts):
+    """Match the idempotency digest written by Apps Script buildReplyReceiptId_."""
+    try:
+        history = json.loads(row[17] or "[]")
+    except (ValueError, TypeError):
+        return False
+    if not isinstance(history, list):
+        return False
+    assistants = [h for h in history if isinstance(h, dict) and h.get("role") == "assistant"]
+    if not assistants or assistants[-1].get("text") != row[11]:
+        return False
+    last = assistants[-1]
+    timestamp = last.get("ts")
+    if re.fullmatch(r"\d{13}", str(timestamp)):
+        timestamp = datetime.fromtimestamp(int(timestamp) / 1000, tz=timezone.utc)
+    else:
+        timestamp = parse_time(timestamp)
+    if not timestamp or not timestamp.tzinfo:
+        return False
+    for entry in same:
+        text = " ".join(str(entry[5]).split())
+        if (entry[1] != "sent" or not text or text != row[11] or not entry[10]
+                or str(entry[6]).startswith("__") or not entry[16]
+                or any(not entry[i] or c[str(entry[i])] != 1 for c, i in zip(id_counts, (2, 3)))):
+            continue
+        created, started, sent = (parse_time(entry[i]) for i in (0, 13, 14))
+        if not (created and started and sent and after < created <= started <= timestamp <= sent):
+            continue
+        material = "|".join((str(entry[2]), str(entry[3]), str(entry[10]), digits(entry[4]), text))
+        digest = hashlib.sha256(material.encode()).hexdigest()[:32]
+        if last.get("receipt_id") == digest and sum(a.get("receipt_id") == digest for a in assistants) == 1:
+            return True
+    return False
+
+
+def _observed_arm(row, attempt, meta, receipt, same, parse_time, id_counts):
+    """Reporting only. Never expand eligibility when L has advanced to a reply."""
+    if (attempt[1] != "sent" or meta.get("initial_receipt") != receipt
+            or str(row[7]).lower() != "x" or str(row[8]).lower() != "x"
+            or any(c[str(attempt[i])] != 1 for c, i in zip(id_counts, (2, 3)))):
+        return None
+    anchor = meta.get("initial_sent_at")
+    if not (isinstance(anchor, str) and is_prospective(anchor)
+            and receipt["send_started_at"] <= anchor <= receipt["sent_at"]):
+        return None
+    key = hashlib.sha256(json.dumps(
+        [receipt["stable_id"], receipt["phone"], anchor], separators=(",", ":")).encode()).hexdigest()
+    if (meta.get("followup_key") != key or attempt[3] != "followup-video-" + key[:24]
+            or attempt[2] != "scheduler-" + attempt[3]):
+        return None
+    stamp, created, started, sent = (parse_time(v) for v in (row[23], attempt[0], attempt[13], attempt[14]))
+    if not (stamp and created and started and sent and
+            parse_time(receipt["sent_at"]) <= created <= started <= stamp <= sent):
+        return None
+    if row[11] != attempt[5] and not _later_bot_receipt(row, same, sent, parse_time, id_counts):
+        return None
+    actual = delivery_arm(attempt[1], attempt[5], row[0], row[4])
+    if actual != meta.get("video_variant"):
+        return None
+    if actual == "video" and not str(attempt[5]).strip().endswith("/v/" + str(meta.get("video_job_id") or "")):
+        return None
+    return actual
 
 
 def review(rows, entries, *, parse_time, elapsed, now, due_hours, grace_minutes,
@@ -176,6 +242,21 @@ def review(rows, entries, *, parse_time, elapsed, now, due_hours, grace_minutes,
                 item.update(status="deferred", reason="recipient_local_hours")
             else:
                 item.update(status="due_unsent", reason="fresh_locked_eligibility_required")
+            # This comparison is descriptive only. A delivery or fallback is counted
+            # only from one exact current-phone sent receipt and I/X/L readback.
+            # A video-shaped message ID alone is also used for ordinary texts.
+            if (is_prospective(initial) and len(exact) == len(followups) == 1
+                    and "CODEX_CORRECTED_PHONE_CONTACT_V1 " not in str(row[25])):
+                attempt, meta = exact[0]
+                assigned = assigned_arm(phone)
+                actual = _observed_arm(row, attempt, meta, item["current_initial_receipt"],
+                                       same, parse_time, id_counts)
+                item["followup_comparison"] = {
+                    "version": VERSION, "assigned_arm": assigned, "delivered_arm": actual,
+                    "video_fallback": None if not actual else assigned == "video" and actual == "text",
+                }
+                if actual and row[11] != attempt[5]:
+                    item["followup_comparison"]["readback"] = "later_bot_receipt"
         elif initial:
             item["reason"] = "current_phone_initial_receipt_missing_or_ambiguous"
             former = [e for e in initials_by_stable.get(stable, [])

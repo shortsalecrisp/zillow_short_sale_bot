@@ -8,11 +8,7 @@ import pytest
 from test_internal_sms_endpoint import APPROVED_OPENER, APPROVED_SPECIFIC_FEE_REPLY, CHATBOT_HEADERS, FakeSendResult, _import_webhook_server
 
 
-SELF_REPLY = (
-    "That makes sense. You keep the listing and client relationship; I can take the lender paperwork, calls, "
-    "and follow-up off your plate. There's no fee to you or the seller and no commission split; the buyer pays "
-    "my fee at closing. Would a brief call to see if that helps on this file be worthwhile?"
-)
+SELF_REPLY = "Makes sense. Have you already submitted the package to the lender?"
 FEE_REPLY = APPROVED_SPECIFIC_FEE_REPLY
 BUYER_REPLY = (
     "I understand the concern. The buyer-paid fee covers Crisp's short-sale processing, so there's no service fee "
@@ -104,7 +100,7 @@ def chatbot(monkeypatch):
     assert sender.calls == [], "These tests must not send real or mock outbound transport messages"
 
 
-def test_neutral_self_handling_is_exact_one_value_reply(chatbot):
+def test_neutral_self_handling_is_exact_one_package_question(chatbot):
     result = chatbot.receive("I'm handling it myself")
     assert result["should_reply"] is True
     assert result["reply_text"] == SELF_REPLY

@@ -801,6 +801,9 @@ function enqueueFollowupSmsV13_(body, webhookRequestId) {
     return { ok: false, queued: false, error: "Follow-up SMS requires phone, message, message ID, and exactly one CRM identity" };
   }
   var videoContext = null;
+  if (isLenderReviewText_(replyText) && !hasVideoFollowupContextV19_(body)) {
+    return { ok: false, queued: false, error: "Review follow-up requires a scheduled episode" };
+  }
   if (hasVideoFollowupContextV19_(body)) {
     videoContext = validateVideoFollowupContextV19_(body, true);
     if (!videoContext.ok) return { ok: false, queued: false, retryable: !!videoContext.retryable, error: videoContext.reason };
@@ -873,6 +876,15 @@ function enqueueFollowupSmsV13_(body, webhookRequestId) {
       if (!eligibility.eligible) return { ok: false, queued: false, retryable: !!eligibility.retryable, error: eligibility.reason };
       crmRow = eligibility.crm_row;
       videoContext.metadata.crm_row = crmRow;
+      if (isLenderReviewText_(replyText)) {
+        // The text-only arm has no media job to pin its initial SMS receipt.
+        // Use the receipt resolved under this lock, never a scheduled row alone.
+        if (!eligibility.initial_receipt) {
+          return { ok: false, queued: false, retryable: true, error: "Review follow-up requires a verified initial receipt" };
+        }
+        videoContext.metadata.initial_receipt = eligibility.initial_receipt;
+        videoContext.metadata.audit_contract = "followup-decision-v1";
+      }
       metadata = "__scheduled_followup__:" + JSON.stringify(videoContext.metadata);
     }
     for (var i = rows.length - 1; i >= 0; i--) {
@@ -1815,6 +1827,19 @@ function persistVideoDecisionTransitionV26_(sheet, rowNumber, row) {
   }
 }
 
+function isLenderReviewText_(text) {
+  return /one thing I can help with on .* is reviewing where things stand with the lender/i.test(String(text || ""));
+}
+
+function matchesCurrentLenderReviewText_(row, metadata, text) {
+  var first = normalizeWhitespace_(String(row[0] || ""));
+  var street = normalizeWhitespace_(String(row[4] || "").split(",")[0]);
+  if (!first || !street || metadata.video_variant !== "text" ||
+      normalizeVideoFollowupFirstNameV19_(first) !== normalizeVideoFollowupFirstNameV19_(normalizeWhitespace_(metadata.first_name))) return false;
+  return text === "Hey " + first + ", one thing I can help with on " + street +
+    " is reviewing where things stand with the lender and identifying anything that could hold up the sale. Would a quick review be helpful?";
+}
+
 function checkVideoFollowupEligibilityV19_(body, options) {
   try {
     var validation = validateVideoFollowupContextV19_(body, false);
@@ -1840,6 +1865,9 @@ function checkVideoFollowupEligibilityV19_(body, options) {
     var row = resolved.values;
     var obj = resolved.obj;
     var reason = "";
+    var copy = normalizeWhitespace_(String(body.reply_text || body.message || ""));
+    var reviewMismatch = isLenderReviewText_(copy) && !matchesCurrentLenderReviewText_(row, metadata, copy);
+    if (reviewMismatch) reason = "Review follow-up name, street or message changed";
     if (typeof hasPendingSmsTakeoverV11_ !== "function") throw new Error("Takeover guard is unavailable");
     var pendingTakeover = hasPendingSmsTakeoverV11_(phone);
     if (pendingTakeover || String(obj[HEADERS.human_override] || "").toUpperCase() === "TRUE" ||
@@ -1905,6 +1933,7 @@ function checkVideoFollowupEligibilityV19_(body, options) {
           /(phone_conflict|phone conflict|duplicate phone suppressed)/.test(contact),
         crm_inbound: !!(String(obj[HEADERS.last_message_id] || "").trim() || String(obj[HEADERS.last_inbound_text] || "").trim()),
         first_name_changed: metadata.video_variant === "video" && normalizeVideoFollowupFirstNameV19_(row[0]).toLowerCase() !== normalizeVideoFollowupFirstNameV19_(metadata.first_name).toLowerCase(),
+        review_text_changed: reviewMismatch,
         queued_inbound: inboundEvidence.some(function(entry) { return entry.blocked; }),
         competing_attempt: competitorEvidence.some(function(entry) { return entry.blocked; })
       }, inboundEvidence, competitorEvidence, reason);

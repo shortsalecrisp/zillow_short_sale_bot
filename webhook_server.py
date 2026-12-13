@@ -4608,13 +4608,17 @@ def _send_initial_sms_from_payload(payload: Dict[str, Any], *, queue_request_id=
 
 def _is_standard_followup_message(message: str) -> bool:
     from bot_min import SMS_FU_TEMPLATE
+    from followup_comparison import TEXT
 
     def normalized(value: str) -> str:
         value = value.translate(str.maketrans({"\u2013": "-", "\u2014": "-"}))
         value = re.sub(r"\s*-\s*", "-", value)
         return re.sub(r"\s+", " ", value).strip().casefold()
 
-    return normalized(message) == normalized(SMS_FU_TEMPLATE)
+    reminder = normalized(message)
+    review = re.escape(normalized(TEXT)).replace(re.escape("{first}"), ".{1,64}").replace(
+        re.escape("{street}"), ".{1,160}")
+    return reminder == normalized(SMS_FU_TEMPLATE) or bool(re.fullmatch(review, reminder))
 
 
 def _defer_standard_followup(row_idx: int, phone: str) -> Dict[str, Any]:
@@ -4861,11 +4865,19 @@ YONI_CONTACT_CARD_REPLY = (
     "My name is Yoni Kutler. Call or text me at 404-300-9526, email yoni@crispshortsales.com, "
     "or visit https://www.crispshortsales.com."
 )
-SMS_SELF_HANDLING_REPLY = (
+SMS_LEGACY_SELF_HANDLING_REPLY = (
     "That makes sense. You keep the listing and client relationship; I can take the lender paperwork, calls, "
     "and follow-up off your plate. There's no fee to you or the seller and no commission split; the buyer "
     "pays my fee at closing. Would a brief call to see if that helps on this file be worthwhile?"
 )
+SMS_SELF_HANDLING_REPLY = "Makes sense. Have you already submitted the package to the lender?"
+SMS_FILE_DISCOVERY = {
+    "self_handling_value": SMS_SELF_HANDLING_REPLY,
+    "file_discovery_offer": "Have you started working with the lender already?",
+    "file_discovery_experience": "Are you running into any issues with this particular lender?",
+    "file_discovery_obstacle": "What's been holding things up with the lender?",
+    "file_discovery_approval": "How long has the lender had the complete package?",
+}
 SMS_SPECIFIC_FEE_REPLY = (
     "Like i said, no cost at all to you or your client. I charge a flat fee of $5000 to the buyer, paid only "
     "if/when the deal closes. The most important thing is to disclose this cost to them in the listing - "
@@ -5088,7 +5100,7 @@ def _sms_experience_reply(value: Any) -> str:
 def _sms_response_id_for_text(value: Any) -> str:
     text = _sms_normalize_whitespace(value).lower()
     known_replies = {
-        "self_handling_value": SMS_SELF_HANDLING_REPLY,
+        **SMS_FILE_DISCOVERY,
         "contact_card": YONI_CONTACT_CARD_REPLY,
         "fee_specific": SMS_SPECIFIC_FEE_REPLY,
         "buyer_cost_concern": SMS_BUYER_COST_CONCERN_REPLY,
@@ -5099,6 +5111,8 @@ def _sms_response_id_for_text(value: Any) -> str:
     for response_id, reply in known_replies.items():
         if text == _sms_normalize_whitespace(reply).lower():
             return response_id
+    if text == SMS_LEGACY_SELF_HANDLING_REPLY.lower():
+        return "self_handling_value"
     if _sms_is_specific_fee_reply(text):
         return "fee_specific"
     if _sms_is_initial_fee_reply(text):
@@ -8207,6 +8221,91 @@ def _sms_question_priority_decision(
     return result
 
 
+def _sms_file_discovery_decision(row_obj: Dict[str, str], text: str) -> Optional[Dict[str, Any]]:
+    """One question per thread. Only a sent prompt can give a short answer its meaning."""
+    if _sms_is_prior_opt_out_conversation(row_obj):
+        return None
+    last = _sms_normalize_whitespace(row_obj.get("last_outbound_text")).lower()
+    prior = next((key for key, question in SMS_FILE_DISCOVERY.items() if last == question.lower()), "")
+    review = last.endswith("would a quick review be helpful?")
+    t = text.replace("’", "'").strip(" .!")
+    positive = re.fullmatch(r"(?:yes|yeah|yep|sure|absolutely|please do|that would be (?:great|helpful)|ok(?:ay)?)(?:[, ]+(?:please|please do|thanks|thank you|it would|that would be (?:great|helpful)))?", t)
+    if review and re.fullmatch(r"(?:(?:yes|sure|ok(?:ay)?)[, ]+)?(?:please )?(?:take a look|review it)(?:[, ]+please)?|sounds good(?: to me)?|yes[, ]+i would", t):
+        positive = True
+    if ((review or prior) and _sms_is_closed_marketing_conversation(row_obj)
+            and (positive or t in {"no", "nope", "not yet"})):
+        return _sms_decision(lead_status=str(row_obj.get("mailshake_status") or "R"),
+                             block_reply=True, preserve_existing_state=True, reason="Closed file, no automated action")
+    if review and re.fullmatch(r"no|nope|no[, ]+(?:thanks|thank you)", t):
+        return _sms_decision(
+            reply_text=SMS_STANDARD_CLOSEOUT_REPLY, lead_status="R", conversation_done=True, clear_callback=True,
+            call_booking_status="closed_no_interest", reason="Agent declined listing review",
+        )
+    if review and positive:
+        return _sms_decision(
+            handoff_needed=True, block_reply=True, alert_needed=True,
+            handoff_type="LISTING REVIEW REQUEST", call_booking_status="interested_no_call",
+            reason="Agent accepted a listing review by text without requesting a call",
+        )
+    if prior and (positive or re.fullmatch(r"no|nope|not yet|(?:yes[, ]+)?(?:the )?(?:lender|bank) has it|(?:no[, ]+)?(?:i|we) have not|(?:yes[, ]+)?(?:i|we) (?:have|did)|(?:no[, ]+)?(?:(?:i|we) (?:haven't|didn't)|not yet)", t)):
+        if prior == "file_discovery_experience" and positive:
+            return _sms_decision(
+                handoff_needed=True, block_reply=True, alert_needed=True,
+                handoff_type="LENDER ISSUE", call_booking_status="interested_no_call",
+                reason="Agent confirmed a lender issue without requesting a call",
+            )
+        return _sms_decision(
+            lead_status=str(row_obj.get("mailshake_status") or "Y"),
+            block_reply=True, preserve_existing_state=True,
+            reason="Factual answer to a file question, no call or additional selling requested",
+        )
+    if "?" in text or _sms_has_direct_question(text) or _sms_is_fee_question(t) or _sms_is_phone_call_interest(t):
+        return None
+
+    # Match the entire status, so a decline, provider or second request can't be lost.
+    kind = ""
+    if re.fullmatch(r"(?:(?:i|we) (?:don't|do not) have (?:an? )?|(?:i|we) have no |no )offers?(?: yet)?", t):
+        kind = "file_discovery_offer"
+    elif re.fullmatch(r"(?:i|we)(?:'ve| have) (?:done|handled|closed) (?:a lot of|many|several|plenty of|\d+) short[- ]sales(?: before)?", t):
+        kind = "file_discovery_experience"
+    elif re.fullmatch(r"(?:(?:i'm|i am|we're|we are) (?:having trouble getting anywhere|not getting anywhere|stuck)(?: with (?:the )?(?:lender|bank))?|(?:i|we) can(?:not|'t) (?:get anywhere|get (?:the )?(?:bank|lender) to respond))", t):
+        kind = "file_discovery_obstacle"
+    elif re.fullmatch(r"(?:(?:i'm|i am|we're|we are) )?(?:still |just )?waiting (?:on|for) (?:the )?(?:(?:bank|lender|short[- ]sale) )?approval", t):
+        kind = "file_discovery_approval"
+
+    if prior and not _sms_is_closed_marketing_conversation(row_obj) and not _sms_is_scheduled_callback(t) and (kind or re.search(
+        r"\b(?:days?|weeks?|months?|delays?|stuck|losing|lost|denied|rejected|missing|valuation|appraisal|lien|resubmit|unresponsive|won't respond|not responding|no response|can't reach)\b", t
+    )) and not (_sms_is_self_handling_opportunity(t) or _sms_has_existing_coverage(t)
+                or _sms_is_information_delivery_request(t) or _sms_is_present_service_interest(t)
+                or _sms_is_urgent_sale_review(t) or _sms_is_unmistakable_terminal_rejection(t)):
+        return _sms_decision(
+            handoff_needed=True, block_reply=True, alert_needed=True,
+            handoff_type="LISTING FILE DETAIL", call_booking_status="interested_no_call",
+            reason="Agent supplied current file context after a discovery question without requesting a call",
+        )
+    if not kind:
+        return None
+    already_answered = {
+        "file_discovery_offer": r"\b(?:submitted|submitting|sent in|contacted|(?:working|spoke|talking|in touch) with (?:the )?(?:lender|bank))\b",
+        "file_discovery_experience": r"\b(?:no (?:issues?|problems?)|unresponsive|valuation|lost (?:the )?paperwork|not responding)\b",
+        "file_discovery_obstacle": r"\b(?:unresponsive|appraisal|valuation|lost (?:the )?paperwork|no response|not responding|rejected)\b",
+        "file_discovery_approval": r"\b(?:days?|weeks?|months?|since)\b",
+    }
+    known = any(re.search(already_answered[kind], str(item.get("text") or "").lower())
+                or _sms_has_outside_help(item.get("text")) for item in _sms_history_array(row_obj.get("history_json"))
+                if isinstance(item, dict) and item.get("role") == "agent")
+    if known or _sms_is_closed_marketing_conversation(row_obj) or any(
+        _sms_has_delivered_response(row_obj, key) for key in SMS_FILE_DISCOVERY
+    ):
+        return _sms_decision(
+            lead_status=str(row_obj.get("mailshake_status") or "Y"),
+            block_reply=True, preserve_existing_state=True,
+            reason="Closed or previously qualified file, no repeat discovery question",
+        )
+    return _sms_decision(reply_text=SMS_FILE_DISCOVERY[kind], response_id=kind,
+                         reason="Asked one question about the current listing: " + kind)
+
+
 def _sms_fast_decision(
     row_obj: Dict[str, str], inbound_text: str, received_at: Any = None
 ) -> Optional[Dict[str, Any]]:
@@ -8545,6 +8644,10 @@ def _sms_fast_decision(
             reason="Clarified that Crisp's lender-side role is separate from the title company",
         )
 
+    discovery = _sms_file_discovery_decision(row_obj, t)
+    if discovery is not None:
+        return discovery
+
     if _sms_is_property_logistics_request(t, row_obj):
         return _sms_service_scope_decision(row_obj)
 
@@ -8877,19 +8980,37 @@ def _sms_fast_decision(
         )
 
     if _sms_is_self_handling_opportunity(t):
-        if _sms_has_delivered_response(row_obj, "self_handling_value"):
+        if _sms_has_outside_help(t):
+            return _sms_decision(
+                reply_text=SMS_ALREADY_HAS_HELP_REPLY, lead_status="H", conversation_done=True,
+                call_booking_status="closed_no_interest", clear_callback=True,
+                reason="Existing outside help takes precedence over a discovery question",
+            )
+        if any(_sms_has_delivered_response(row_obj, key) for key in SMS_FILE_DISCOVERY):
             return _sms_decision(
                 reply_text=SMS_STANDARD_CLOSEOUT_REPLY,
                 lead_status="R", conversation_done=True, clear_callback=True,
                 call_booking_status="closed_no_interest",
                 reason="Self-handling value response was already delivered; no repeated sales push",
             )
+        history = _sms_history_array(row_obj.get("history_json"))
+        known = " ".join([t] + [str(item.get("text") or "").lower() for item in history
+                                 if isinstance(item, dict) and item.get("role") == "agent"])
+        if (_sms_is_closed_marketing_conversation(row_obj)
+                or re.search(r"\b(?:submitted|submitting|sent in|approved|waiting (?:on|for) approval|under review|all set|covered|no need)\b", known)
+                or any(_sms_has_outside_help(item.get("text")) for item in history
+                       if isinstance(item, dict) and item.get("role") == "agent")):
+            return _sms_decision(
+                lead_status="R", conversation_done=True, block_reply=True, clear_callback=True,
+                call_booking_status="closed_no_interest",
+                reason="Self-handled file with known status or prior closure, no additional question",
+            )
         return _sms_decision(
             reply_text=SMS_SELF_HANDLING_REPLY,
             response_id="self_handling_value",
             lead_status="R",
             call_booking_status="closed_no_interest",
-            reason="Agent is handling the short sale themselves; gave one brief value response without expressed interest",
+            reason="Agent is handling the short sale themselves; gave one package status question",
         )
 
     if _sms_is_already_approved_closeout(t):
