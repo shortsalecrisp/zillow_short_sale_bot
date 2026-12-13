@@ -34,7 +34,7 @@ def _existing(rows, key, encoded):
     return bool(matches)
 
 
-def persist(queue, payload, automation_id='initial-sms-recovery', retry_after=''):
+def persist(queue, payload, automation_id='initial-sms-recovery', retry_after='', *, submitted_at=None):
     # Pin the entire validated request, including corrected-phone flags. Never
     # include transport credentials or turn a different phone into the same job.
     encoded = json.dumps(payload, sort_keys=True, separators=(',', ':'))
@@ -42,7 +42,9 @@ def persist(queue, payload, automation_id='initial-sms-recovery', retry_after=''
     if _existing(_read(queue), key, encoded):
         return key
     try:
-        queue.append_row([key, datetime.now(timezone.utc).isoformat(), automation_id,
+        # A direct transient response may straddle a trial boundary. Keep
+        # admission time outside the deterministic payload/idempotency key.
+        queue.append_row([key, submitted_at or datetime.now(timezone.utc).isoformat(), automation_id,
                           encoded, 'pending', retry_after, '', '', ''], value_input_option='RAW')
     except Exception as exc:
         # A failed response can follow a committed append. Reconcile by exact

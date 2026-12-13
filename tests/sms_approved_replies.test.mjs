@@ -316,7 +316,7 @@ for (const text of ["What's the cost?", 'How much?', 'How much is your fee?', "W
     const {r} = answer(text);
     assert.equal(r.should_reply, true);
     assert.match(r.reply_text, /\$5,?000/);
-    assert.match(r.reply_text, /paid only if\/when the deal closes/);
+    assert.match(r.reply_text, /paid by the buyer at closing, only if the sale closes/);
     assert.equal(r.handoff_needed, false);
   });
 }
@@ -550,7 +550,7 @@ test('fee plus present help preserves an owner alert after the answer', () => {
 test('open call-time plus fee question answers both and creates an unscheduled owner handoff', () => {
   const {h, r} = answer("This might be something we can talk about. When is a good time today to talk? If you don't charge for your services, how are you compensated?");
   assert.equal(r.should_reply, true);
-  assert.match(r.reply_text, /\$5000/);
+  assert.match(r.reply_text, /\$5,000/);
   assert.match(r.reply_text, /what time works best for you/i);
   assert.equal(r.handoff_needed, true);
   assert.equal(h.effects[0].type, 'handoff');

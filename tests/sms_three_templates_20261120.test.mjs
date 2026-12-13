@@ -43,9 +43,12 @@ test('new fee copy retains the delivered-amount repeat handoff', () => {
 
 test('legacy fee receipts still count as delivered after the copy change', () => {
   const legacy = "My fee is $5,000, paid by the buyer at closing only if the deal closes. There's no service fee to you or the seller, and I don't take anything from your commission.";
-  const h = smsHarness({last_outbound_text: legacy, history_json: JSON.stringify([{role: 'assistant', text: legacy}])});
-  assert.equal(h.evaluate(`getDeliveredResponseId_(${JSON.stringify(legacy)})`), 'fee_specific');
-  assert.equal(h.incoming('How much is your fee?').should_reply, false);
+  const prior = "Like i said, no cost at all to you or your client. I charge a flat fee of $5000 to the buyer, paid only if/when the deal closes. The most important thing is to disclose this cost to them in the listing - and then they can account for it in their offer price. Buyers are willing to pay for the service if they know its no extra money out of pocket and will help ensure approval.";
+  for (const text of [legacy, prior]) {
+    const h = smsHarness({last_outbound_text: text, history_json: JSON.stringify([{role: 'assistant', text}])});
+    assert.equal(h.evaluate(`getDeliveredResponseId_(${JSON.stringify(text)})`), 'fee_specific');
+    assert.equal(h.incoming('How much is your fee?').should_reply, false);
+  }
 });
 
 test('new copy does not bypass real takeover, opt-out or negotiation review', () => {

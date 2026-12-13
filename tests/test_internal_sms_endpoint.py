@@ -2718,7 +2718,7 @@ def test_sms_generic_how_it_works_and_fee_are_answered_together(monkeypatch):
     assert decision["block_reply"] is False
     assert "lender-side paperwork" in decision["reply_text"]
     assert "buyer" in decision["reply_text"].lower()
-    assert "flat fee" in decision["reply_text"].lower()
+    assert APPROVED_SPECIFIC_FEE_REPLY in decision["reply_text"]
     assert decision["reason"] == "Answered a bounded two-question inbound message"
 
 

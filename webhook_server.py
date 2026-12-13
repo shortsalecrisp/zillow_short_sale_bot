@@ -3909,6 +3909,12 @@ def _process_initial_sms_queue_item(ws, item: Dict[str, Any]) -> None:
     if not isinstance(payload, dict):
         _complete_initial_sms_queue_item(ws, item, status="failed", error="invalid_payload_json:not_object")
         return
+    # Recover the original admission, never the latest worker lease time. A
+    # queue payload cannot nominate its own test arm or enrollment timestamp.
+    payload.pop("_opener_intake_at", None)
+    source = str(item.get("automation_id") or "")
+    if source in {"listing-producer", "production-initial-recovery"} or source.startswith("lead-verifier"):
+        payload["_opener_intake_at"] = item.get("submitted_at")
     payload.setdefault("mark_codex_verified", True)
     try:
         if payload.get("initial_review"):
@@ -4083,6 +4089,7 @@ def _enqueue_initial_sms_via_tasker_outbox(
     stable_id: str = "",
     force_resend: bool = False,
     listing_address: str = "",
+    opener_comparison: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     if not TASKER_TRANSPORT_HEALTH_URL or not SMS_CHATBOT_ALLOWED_TOKEN:
         raise HTTPException(status_code=503, detail="tasker_outbox_not_configured")
@@ -4105,6 +4112,7 @@ def _enqueue_initial_sms_via_tasker_outbox(
                 "zpid": stable_id,
                 "mark_codex_verified": mark_codex_verified,
                 "listing_address": listing_address,
+                **({"opener_comparison": opener_comparison} if opener_comparison else {}),
             },
             timeout=20,
         )
@@ -4574,6 +4582,14 @@ def _send_initial_sms_from_payload(payload: Dict[str, Any], *, queue_request_id=
         if not 8 <= datetime.now(zone).hour < 20:
             raise HTTPException(status_code=409, detail="recipient_outside_local_hours")
 
+    from opener_comparison import select_opener
+    try:
+        message, comparison = select_opener(
+            payload, row, digits, message, owner_exception=bool(active_file.get("owner_exception_id")),
+            test_mode=os.getenv("SMS_TEST_MODE", "false").lower() == "true",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail="initial_opener_personalization_mismatch") from exc
     queued = _enqueue_initial_sms_via_tasker_outbox(
         row_idx=row_idx,
         phone=digits,
@@ -4582,6 +4598,7 @@ def _send_initial_sms_from_payload(payload: Dict[str, Any], *, queue_request_id=
         stable_id=stable_id,
         force_resend=force_resend,
         listing_address=_row_value(row, 4),
+        **({"opener_comparison": comparison} if comparison else {}),
     )
     logger.info(
         "INTERNAL_INITIAL_SMS_QUEUED row=%s phone=%s stable_id=%s request_id=%s message_id=%s codex_verified=%s",
@@ -4879,10 +4896,8 @@ SMS_FILE_DISCOVERY = {
     "file_discovery_approval": "How long has the lender had the complete package?",
 }
 SMS_SPECIFIC_FEE_REPLY = (
-    "Like i said, no cost at all to you or your client. I charge a flat fee of $5000 to the buyer, paid only "
-    "if/when the deal closes. The most important thing is to disclose this cost to them in the listing - "
-    "and then they can account for it in their offer price. Buyers are willing to pay for the service if "
-    "they know its no extra money out of pocket and will help ensure approval."
+    "You and the seller pay nothing, and your commission stays yours. The key is disclosing the fee up front "
+    "so buyers can factor it into their offer. It’s a flat $5,000 paid by the buyer at closing, only if the sale closes."
 )
 SMS_BUYER_COST_CONCERN_REPLY = (
     "I understand the concern. The buyer-paid fee covers Crisp's short-sale processing, so there's no service fee "
@@ -7775,6 +7790,9 @@ def _sms_is_specific_fee_reply(value: Any) -> bool:
     text = _sms_normalize_whitespace(value).lower()
     if _sms_normalize_whitespace(SMS_SPECIFIC_FEE_REPLY).lower() in text:
         return True
+    # Older delivered replies used "closes" without "closing".
+    if "i charge a flat fee of $5000 to the buyer, paid only if/when the deal closes." in text:
+        return True
     # The initial introduction may contain a 5000 street/unit number, not a fee.
     if "this is yoni kutler with crisp short sales" in text and "are you handling" in text:
         return False
@@ -10115,8 +10133,10 @@ async def internal_send_initial_sms(request: Request):
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="invalid_payload")
 
+    intake = _utcnow_iso()
+    payload.pop("_opener_intake_at", None)
     try:
-        return await asyncio.to_thread(_send_initial_sms_from_payload, payload)
+        return await asyncio.to_thread(_send_initial_sms_from_payload, {**payload, "_opener_intake_at": intake})
     except _InitialSMSPreflightReadQuota:
         # No mutation was attempted and the current row identity may be unreadable.
         # Surface the quota error without trying to create an unverified intent.
@@ -10133,7 +10153,7 @@ async def internal_send_initial_sms(request: Request):
             queue = await asyncio.to_thread(_get_initial_sms_queue_ws)
             with _initial_sms_queue_lock:
                 intent = persist(queue, pinned, 'production-initial-recovery',
-                                 (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat())
+                                 (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat(), submitted_at=intake)
             logger.warning('INITIAL_SMS_DURABLE_RETRY request_id=%s row=%s', intent, payload['row'])
         raise
 
@@ -10210,6 +10230,24 @@ async def internal_recover_owner_confirmed_followup(request: Request):
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="invalid_payload")
     return await asyncio.to_thread(_recover_owner_confirmed_followup, payload)
+
+
+@app.get("/internal/review-opener-sms")
+async def internal_review_opener_sms(request: Request):
+    """Aggregate opener outcomes only. Never invoke sends or eligibility evaluation."""
+    _auth_internal_request(request)
+    import bot_min as scheduler
+    from opener_delivery_review import review_opener_delivery
+    return await asyncio.to_thread(review_opener_delivery, scheduler)
+
+
+@app.get("/internal/review-followup-comparison")
+async def internal_review_followup_comparison(request: Request):
+    """Aggregate seven-day outcomes. No send, reconciliation or eligibility checks."""
+    _auth_internal_request(request)
+    import bot_min as scheduler
+    from followup_scorecard_review import review_followup_comparison
+    return await asyncio.to_thread(review_followup_comparison, scheduler)
 
 
 @app.get("/internal/review-followup-sms")

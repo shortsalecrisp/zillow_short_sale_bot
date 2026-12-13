@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -65,7 +66,7 @@ function harness(options = {}) {
       },
     };
   }
-  const fixtureNow = Date.parse("2026-10-15T19:00:00Z");
+  const fixtureNow = Date.parse(options.now ?? "2026-10-15T19:00:00Z");
   class FixtureDate extends Date {
     constructor(...args) { super(...(args.length ? args : [fixtureNow])); }
     static now() { return fixtureNow; }
@@ -79,8 +80,17 @@ function harness(options = {}) {
     ensureSmsSheetHeaders_: () => {}, installSmsOutboxTriggers_: () => {},
     hasPendingSmsTakeoverV11_: () => Boolean(options.takeover),
     LockService: { getScriptLock: () => ({ tryLock: () => { locked = true; return true; }, releaseLock: () => { locked = false; } }) },
-    Utilities: { getUuid: () => "fixture-uuid" },
-    HEADERS: { human_override: "human_override", last_message_id: "last_message_id", last_inbound_text: "last_inbound_text", handoff_flag: "handoff_flag", history_json: "history_json" },
+    Utilities: {
+      getUuid: () => "fixture-uuid",
+      Charset: { UTF_8: "UTF-8" },
+      DigestAlgorithm: { SHA_256: "sha256" },
+      computeDigest: (algorithm, text) => Array.from(new Int8Array(createHash(algorithm).update(text).digest())),
+    },
+    extractSmsReactionSuffix_: () => "",
+    getSheetData_: sheet => sheet.data.slice(1).map((data, idx) => ({
+      row: idx + 2, obj: Object.fromEntries(headers.map((header, col) => [header, data[col]])),
+    })),
+    HEADERS: { phone: "phone", human_override: "human_override", last_message_id: "last_message_id", last_inbound_text: "last_inbound_text", handoff_flag: "handoff_flag", history_json: "history_json" },
   };
   vm.createContext(context);
   vm.runInContext(source, context);
@@ -298,5 +308,124 @@ test("the two historical sent receipts regain exact identity after literal-only 
       assert.equal(h.context.resolveVideoFollowupIdentityV19_(item.phone, { ...context, ...changes }, [sent]).ok, false);
     }
     assert.equal(h.context.resolveVideoFollowupIdentityV19_("7021111111", context, [sent]).ok, false);
+  }
+});
+
+const enrollment = "2027-01-04T16:00:00.000Z";
+const medium = "Hi Taylor, this is Yoni Kutler with Crisp Short Sales about your listing on 100 Example Lane. " +
+  "I've specialized in short sales for almost 20 years. I can handle the paperwork, calls and coordination " +
+  "with the lender at no cost to you or the homeowner. Do you have some time for a quick call to go over your listing and what we do?";
+const digest = value => createHash("sha256").update(value).digest();
+
+function trial(arm = "medium", immutable = true) {
+  const h = harness({ formula: immutable ? "" : undefined, now: enrollment });
+  // 0115 yields exactly 128, represented as -128 by Apps Script's signed bytes.
+  const number = arm === "full" ? "2025550110" : "2025550115";
+  const version = "agent-opener-v1";
+  assert.equal(digest(version + ":" + number)[0] < 128 ? "full" : "medium", arm);
+  const message = arm === "full" ? initialMessage("Taylor", "100 Example Lane") : medium;
+  const message_id = "initial-2-" + digest(message).toString("hex").slice(0, 16);
+  const body = request({
+    phone: number, stable_id: immutable ? "7082003" : "1/4/2027 11:00:00",
+    listing_address: "100 Example Lane", message, message_id, request_id: "render-" + message_id,
+    opener_comparison: { version, assigned_arm: arm, enrolled_at: enrollment },
+  });
+  const lead = h.leads.data[1];
+  Object.assign(lead, { 0: "Taylor", 1: "Example", 2: number, 3: "test@example.test", 4: body.listing_address,
+    27: immutable ? body.stable_id : "1/4/2027 11:00:04" });
+  return { h, body, lead };
+}
+
+for (const arm of ["full", "medium"]) {
+  for (const immutable of [true, false]) {
+    test("opener trial preserves " + arm + " assignment for " + (immutable ? "immutable" : "formula") + " IDs", () => {
+      const { h, body, lead } = trial(arm, immutable);
+      const result = h.enqueue(body);
+      assert.equal(result.queued, true, result.error);
+      const entry = h.outbox.data[1];
+      assert.equal(lead[27], body.stable_id);
+      assert.equal(entry[5], body.message);
+      assert.deepEqual(JSON.parse(entry[6].slice("__initial_outreach__:".length)).opener_comparison, body.opener_comparison);
+      assert.equal(h.context.initialOpenerHold_(entry), "");
+      assert.equal(h.enqueue(body).duplicate, true);
+      assert.equal(h.outbox.data.length, 2);
+    });
+  }
+}
+
+test("opener trial rejects altered assignment, timing, message identity or personalization before writes", () => {
+  for (const mutate of [
+    (body) => { body.opener_comparison.assigned_arm = "full"; },
+    (body) => { body.opener_comparison.version = "other"; },
+    (body) => { body.opener_comparison.enrolled_at = "2026-12-28T04:59:59.999Z"; },
+    (body) => { body.opener_comparison.enrolled_at = "2027-04-27T05:00:00.000Z"; },
+    (body) => { body.listing_address = "101 Example Lane"; },
+    (body) => { body.message_id = "initial-2-" + "0".repeat(16); body.request_id = "render-" + body.message_id; },
+    (body, lead) => { lead[0] = "Alex"; },
+    (body, lead) => { lead[2] = "2025550114"; },
+    (body, lead) => { lead[4] = "101 Example Lane"; },
+  ]) {
+    const { h, body, lead } = trial();
+    mutate(body, lead);
+    deniedWithoutWrites(h, body);
+  }
+});
+
+test("a valid full opener with its own hash cannot override a medium phone assignment", () => {
+  const { h, body } = trial("medium");
+  const alternate = trial("full").body;
+  deniedWithoutWrites(h, { ...alternate, phone: body.phone });
+});
+
+test("opener trial will not create a competing request for a previously attempted phone", () => {
+  const { h, body } = trial();
+  h.outbox.data.push(Object.assign(Array(19).fill(""), {
+    1: "uncertain", 2: "other-request", 3: "other-message", 4: body.phone,
+  }));
+  assert.equal(h.enqueue(body).ok, false);
+  assert.equal(h.outbox.data.length, 2);
+});
+
+test("queued trial holds when the stored message or the current contact or listing changes", () => {
+  for (const mutate of [
+    (entry) => { entry[5] += " Extra"; },
+    (entry, lead) => { lead[0] = "Alex"; },
+    (entry, lead) => { lead[2] = "2025550114"; },
+    (entry, lead) => { lead[4] = "101 Example Lane"; },
+    (entry, lead) => { lead[27] = "different-id"; },
+  ]) {
+    const { h, body, lead } = trial();
+    assert.equal(h.enqueue(body).queued, true);
+    const entry = h.outbox.data[1];
+    mutate(entry, lead);
+    assert.ok(h.context.initialOpenerHold_(entry));
+  }
+});
+
+test("claim and send-start checks hold altered medium copy or missing enrollment metadata", () => {
+  const { h, body } = trial("medium");
+  assert.equal(h.enqueue(body).queued, true);
+  const entry = h.outbox.data[1];
+  const check = row => h.context.getPendingSmsStaleReason_(row);
+  assert.equal(check(entry), "");
+  const changed = entry.slice();
+  changed[5] += " Extra";
+  assert.ok(check(changed));
+  const stripped = entry.slice();
+  const metadata = JSON.parse(entry[6].slice("__initial_outreach__:".length));
+  delete metadata.opener_comparison;
+  stripped[6] = "__initial_outreach__:" + JSON.stringify(metadata);
+  assert.ok(check(stripped));
+});
+
+test("a previous phone on the same listing cannot be relabeled or generate a trial send", () => {
+  for (const sameMessageId of [true, false]) {
+    const { h, body } = trial();
+    h.outbox.data.push(Object.assign(Array(19).fill(""), {
+      1: "sent", 2: "old-request", 3: sameMessageId ? body.message_id : "old-message", 4: "2025550188",
+      5: body.message, 6: "__initial_outreach__:" + JSON.stringify({ stable_id: body.stable_id })
+    }));
+    assert.equal(h.enqueue(body).ok, false);
+    assert.equal(h.outbox.data.length, 2);
   }
 });

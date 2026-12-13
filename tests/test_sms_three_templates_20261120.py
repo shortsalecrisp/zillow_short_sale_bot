@@ -62,8 +62,10 @@ def test_first_fee_copy_and_receipt_recognition_match_apps(monkeypatch, question
 def test_legacy_fee_receipt_and_new_fee_repeat_still_block(monkeypatch):
     module, _, sender = _import_webhook_server(monkeypatch, sender_result=FakeSendResult())
     legacy = "My fee is $5,000, paid by the buyer at closing only if the deal closes. There's no service fee to you or the seller, and I don't take anything from your commission."
-    assert module._sms_is_specific_fee_reply(legacy)
-    for text in (legacy, APPROVED['first_fee_reply']):
+    prior = "Like i said, no cost at all to you or your client. I charge a flat fee of $5000 to the buyer, paid only if/when the deal closes. The most important thing is to disclose this cost to them in the listing - and then they can account for it in their offer price. Buyers are willing to pay for the service if they know its no extra money out of pocket and will help ensure approval."
+    for text in (legacy, prior, APPROVED['first_fee_reply']):
+        assert module._sms_is_specific_fee_reply(text)
+        assert module._sms_response_id_for_text(text) == 'fee_specific'
         row = {'history_json': json.dumps([{'role': 'assistant', 'text': text, 'receipt_id': 'offline', 'response_id': 'fee_specific'}])}
         decision = module._sms_fee_decision(row, 'How much is your fee?')
         assert decision['block_reply'] is True
