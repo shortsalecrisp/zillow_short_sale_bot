@@ -426,6 +426,14 @@ def test_corrected_followup_uses_handset_identity_but_terminal_receipt_cadence(m
 
 
 def _video_followup_sheet_fixture(monkeypatch, *, elapsed_hours, already_followed_up=False):
+    # These cases exercise eligibility inside a business window. Weekends and
+    # off-hours must not prevent the tests from actually reaching those guards.
+    class Weekday(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromisoformat("2026-10-30T16:00:00-04:00").astimezone(tz)
+
+    monkeypatch.setattr(bot_min, "datetime", Weekday)
     row = _followup_test_row()
     row[bot_min.COL_INIT_TS] = "2026-10-13T15:18:24-04:00"
     row[bot_min.COL_ZPID] = "461997112"
@@ -488,7 +496,11 @@ def _text_only_review(monkeypatch, fixture, status="due_unsent", **overrides):
 
 
 @pytest.mark.parametrize("explicit", [True, False])
-def test_text_only_never_prepares_selects_or_audits_video(monkeypatch, explicit):
+@pytest.mark.parametrize("prospective", [True, False])
+def test_text_only_never_prepares_selects_or_audits_video(monkeypatch, explicit, prospective):
+    import followup_comparison
+    if prospective:
+        monkeypatch.setattr(followup_comparison, "COMPARISON_START", "2026-10-30T12:00:00Z")
     fixture = _video_followup_sheet_fixture(monkeypatch, elapsed_hours=bot_min.FU_HOURS)
     reviewed = _text_only_review(monkeypatch, fixture)
     contexts = []
@@ -505,7 +517,8 @@ def test_text_only_never_prepares_selects_or_audits_video(monkeypatch, explicit)
     assert len(contexts) == len(fixture.posts) == 1
     body = fixture.posts[0]
     assert body["video_variant"] == "text" and body["video_job_id"] == ""
-    assert body["reply_text"] == bot_min.SMS_FU_TEMPLATE
+    expected = followup_comparison.render_text("Sam", "123 Main St") if prospective else bot_min.SMS_FU_TEMPLATE
+    assert body["reply_text"] == expected
     assert "http" not in body["reply_text"] and "video_speech_proof" not in body
     assert marker_writes == []
 

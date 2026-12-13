@@ -2649,3 +2649,61 @@ test("partial future text markers cannot bypass decision journaling at claim or 
   assert.equal(h.context.markPendingSmsSendStartedV10_(claim).should_send, false);
   assert.equal(JSON.stringify(row), before);
 });
+
+function reviewOfferFixture() {
+  const {h, body} = schedulerReceiptFixture();
+  h.row[4] = "123  Example St, Town, NY";
+  const text = "Hey Jim, one thing I can help with on 123 Example St is reviewing where things stand with the lender and identifying anything that could hold up the sale. Would a quick review be helpful?";
+  const request = {...body, message:text, video_job_id:""};
+  delete request.initial_receipt;
+  return {h, request, text};
+}
+
+test("review text binds the current street and initial receipt through final send-start and L readback", () => {
+  const {h,request,text} = reviewOfferFixture();
+  const payload = schedulerSerialized(request);
+  assert.equal(enqueue(h,payload).ok,true);
+  const meta = JSON.parse(h.outbox.data.at(-1)[6].replace(/^__scheduled_followup__:/, ""));
+  assert.equal(meta.initial_receipt.request_id,h.outbox.data[1][2]);
+  assert.equal(meta.audit_contract,"followup-decision-v1");
+  assert.equal(enqueue(h,payload).duplicate,true);
+  const claim = h.context.claimPendingSmsSendV10_({worker_id:"offline"});
+  assert.equal(claim.should_send,true);
+  assert.equal(h.context.markPendingSmsSendStartedV10_(claim).ok,true);
+  assert.equal(receipt(h).scheduled_followup,true);
+  assert.equal(h.row[11],text);
+});
+
+for (const field of [0,4]) for (const stage of ["enqueue","claim","send-start"]) {
+  test(`review text rejects changed field ${field} before ${stage}`, () => {
+    const {h,request} = reviewOfferFixture();
+    if(stage==="enqueue")h.row[field]="changed";
+    const result=enqueue(h,request);
+    if(stage==="enqueue")return assert.equal(result.ok,false);
+    assert.equal(result.ok,true);
+    if(stage==="claim")h.row[field]="changed";
+    const claim=h.context.claimPendingSmsSendV10_({worker_id:"offline"});
+    if(stage==="claim")return assert.equal(claim.should_send,false);
+    assert.equal(claim.should_send,true);
+    h.row[field]="changed";
+    assert.equal(h.context.markPendingSmsSendStartedV10_(claim).ok,false);
+    assert.notEqual(h.outbox.data.at(-1)[1],"send_started");
+  });
+}
+
+test("review text cannot rely on a bare CRM timestamp without a complete initial receipt", () => {
+  const {request}=reviewOfferFixture();
+  const h=harness();
+  h.row[2]=h.outbox.data[1][4]=request.phone;
+  h.row[4]="123 Example St";
+  const result=enqueue(h,request);
+  assert.equal(result.queued,false);
+  assert.match(result.error,/verified initial receipt/);
+});
+
+test("the personalized review cannot enter the generic outbox without a scheduled identity", () => {
+  const {h,text}=reviewOfferFixture();
+  const result=enqueue(h,{...legacy,message:text});
+  assert.equal(result.queued,false);
+  assert.equal(h.counters().writes,0);
+});

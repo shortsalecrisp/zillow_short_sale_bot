@@ -157,27 +157,26 @@ test('an exact recorded callback replay preserves the original schedule without 
   assert.equal(h.evaluate('isDurableHandledDuplicateInbound_(state, "Monday at 3:00 PM works instead")'), false);
 });
 
-test('neutral self-handling gets one transparent value response, then closes', () => {
+test('neutral self-handling gets one package question, then closes', () => {
   const h = smsHarness();
   const first = h.incoming("I'm handling it myself thank you");
   assert.equal(first.should_reply, true);
-  assert.match(first.reply_text, /You keep the listing and client relationship/);
-  assert.match(first.reply_text, /buyer pays my fee at closing/);
-  assert.match(first.reply_text, /Would a brief call/);
+  assert.equal(first.reply_text, "Makes sense. Have you already submitted the package to the lender?");
+  assert.doesNotMatch(first.reply_text, /fee|call/i);
   assert.equal(JSON.parse(h.state.history_json).at(-1).response_id, 'self_handling_value');
   const second = h.incoming('I am doing it myself');
   assert.equal(second.lead_status, 'R');
   assert.match(second.reply_text, /^Ok, no problem/);
 });
 
-test('first-person handling without myself gets the self-handler value response', () => {
+test('first-person handling without myself gets the package question', () => {
   const h = smsHarness();
   const result = h.incoming("I'm handling it, thank you.");
   assert.equal(result.should_reply, true);
   assert.equal(result.lead_status, 'Y');
   assert.equal(result.conversation_done, false);
   assert.equal(JSON.parse(h.state.history_json).at(-1).response_id, 'self_handling_value');
-  assert.match(result.reply_text, /You keep the listing and client relationship/);
+  assert.equal(result.reply_text, "Makes sense. Have you already submitted the package to the lender?");
 });
 
 test('first-person lender-side handling is self-handling, not outside help', () => {
@@ -185,7 +184,7 @@ test('first-person lender-side handling is self-handling, not outside help', () 
   const result = h.incoming("I'm already handling the Lender side");
   assert.equal(result.should_reply, true);
   assert.equal(JSON.parse(h.state.history_json).at(-1).response_id, 'self_handling_value');
-  assert.match(result.reply_text, /You keep the listing and client relationship/);
+  assert.equal(result.reply_text, "Makes sense. Have you already submitted the package to the lender?");
   assert.doesNotMatch(result.reply_text, /already have help/i);
 
   const provider = answer('We already have an attorney handling it.').r;

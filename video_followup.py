@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo
 
+from followup_comparison import VIDEO_INTRO, assigned_arm, is_prospective
 from video_followup_speech_guard import (
     PLANNED_AUDIO_VERIFICATION_CONFIG_SHA256, PLANNED_AUDIO_VERIFICATION_METHOD,
     PLANNED_VERIFICATION_PROFILES,
@@ -561,9 +562,7 @@ class Store:
                      and old["first_name"] == context["first_name"] and valid_name(context["first_name"])
                      and self.publication_ready(old))
             variant = "video" if ready and origin else "text"
-            payload = ("Hi, just following up again and i wanted you to see i am a real person and i REALLY can help "
-                       "you with your short sale. Let me know if you got a second to chat.\n"
-                       f"{origin}/v/{old['id']}") if variant == "video" else text
+            payload = f"{VIDEO_INTRO}\n{origin}/v/{old['id']}" if variant == "video" else text
             frozen[0] = True
             return {**old, "status": "frozen_" + variant, "variant": variant, "message": payload,
                     "frozen_at": iso(utcnow())}
@@ -1237,6 +1236,9 @@ def prepare_for_followup(**kwargs):
         return
     try:
         context = snapshot(**kwargs)
+        # Decide before any eligibility API, media work or budget reservation.
+        if is_prospective(context["initial_sent_at"]) and assigned_arm(context["phone"]) == "text":
+            return
         config = Config()
         if not config.accepts(context) or not valid_name(context["first_name"]):
             return

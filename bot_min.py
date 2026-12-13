@@ -12899,8 +12899,6 @@ def send_sms(
         SMS_FU_TEMPLATE.format(address=address or "your listing")
         if follow_up else SMS_TEMPLATE.format(first=first, address=address)
     )
-    if follow_up:
-        LOG.info("FOLLOWUP_SMS_POLICY row=%s version=%s", row_idx, SMS_FU_POLICY_VERSION)
     digits = _digits_only(phone)
     stable_id = str(stable_id or "").strip()
     if not follow_up:
@@ -12939,10 +12937,22 @@ def send_sms(
         LOG.error("TASKER_FOLLOWUP_OUTBOX_INVALID_PHONE row=%s phone=%s; send not attempted", row_idx, _redact_phone(phone))
         return
 
+    from followup_comparison import VERSION, assigned_arm, is_prospective, render_text
+    arm = None
+    if not SMS_TEST_MODE and is_prospective(initial_sent_at):
+        try:
+            if not stable_id:
+                raise ValueError("Missing listing identity")
+            arm = assigned_arm(digits)
+            msg_txt = render_text(first, address)
+        except ValueError:
+            return {"status": "blocked", "reason": "followup_personalization_unverified"}
+    LOG.info("FOLLOWUP_SMS_POLICY row=%s version=%s", row_idx, VERSION if arm else SMS_FU_POLICY_VERSION)
+
     followup_options = {}
     if text_followup_context:
         followup_options["followup_context"] = text_followup_context
-    elif initial_sent_at and stable_id and not SMS_TEST_MODE:
+    elif arm != "text" and initial_sent_at and stable_id and not SMS_TEST_MODE:
         from video_followup import select_for_followup
         msg_txt, context = select_for_followup(
             msg_txt, row=row_idx, stable_id=stable_id, phone=digits,
@@ -12954,6 +12964,22 @@ def send_sms(
             return {"status": "blocked", "reason": "video_selection_terminal_or_frozen"}
         if context:
             followup_options["followup_context"] = context
+
+    if arm:
+        if not followup_options:
+            # Text assignments and disabled/unavailable video use the same episode
+            # key and final locked checks as video. Never start a second request.
+            from video_followup import snapshot
+            context = snapshot(row=row_idx, stable_id=stable_id, phone=digits,
+                               first_name=first, initial_sent_at=initial_sent_at)
+            followup_options["followup_context"] = {
+                **context, "video_variant": "text", "video_job_id": ""}
+        choice = followup_options["followup_context"]
+        selected = choice["video_variant"]
+        LOG.info("FOLLOWUP_SELECTION row=%s version=%s assigned=%s selected=%s reason=%s message_id=%s",
+                 row_idx, VERSION, arm, selected,
+                 choice.get("selection_reason") or ("video_unavailable" if arm != selected else "assigned"),
+                 choice["message_id"])
 
     for attempt in range(1, 3):
         queued = _enqueue_tasker_sms_outbox(
@@ -13854,7 +13880,8 @@ def review_followup_delivery():
                                   "after":{name:after.get(name) for name in relevant},
                                   "status_index_stable":index_stable})
     if not stable:
-        for item in result["items"]:
+        for item in result["items"] + result["verified_sent"]:
+            item.pop("followup_comparison", None)
             if item["status"] == "due_unsent":
                 item.update(status="blocked", reason="capture_raced_reread_required")
         result["counts"] = {"capture_raced": len(result["items"])}
@@ -14350,6 +14377,11 @@ def _follow_up_pass(only_rows=None, recipient_local_hours=False, expected_episod
                                initial_receipt=corrected_episode["initialReceipt"])
             video_options.clear()
             video_options["text_followup_context"] = {**context, "video_variant": "text", "video_job_id": ""}
+        # Preserve corrected-phone approvals pinned to their exact historical
+        # message hash. New ordinary text-only sends also use prospective copy.
+        from followup_comparison import is_prospective
+        if not corrected_episode and is_prospective(ts):
+            video_options["initial_sent_at"] = ts.isoformat()
         if recipient_local_hours:
             video_options["allow_video_audit"] = False
         result = send_sms(

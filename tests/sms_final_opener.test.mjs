@@ -44,7 +44,7 @@ test('new opener is not counted as a delivered fee answer or self-handling pitch
   assert.equal(h.evaluate(`getDeliveredResponseId_(${JSON.stringify(opener)})`), '');
   const r = h.incoming("I'm handling it myself thank you");
   assert.equal(r.should_reply, true);
-  assert.match(r.reply_text, /You keep the listing and client relationship/);
+  assert.equal(r.reply_text, "Makes sense. Have you already submitted the package to the lender?");
   const payer = smsHarness({initial_text: opener, last_outbound_text: opener}).incoming('Who pays you?');
   assert.equal(payer.reply_text, feeReply);
   const amount = smsHarness({initial_text: opener, last_outbound_text: opener}).incoming('What is your fee?');

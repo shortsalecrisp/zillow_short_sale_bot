@@ -1,8 +1,10 @@
 import ast
+import json
 import logging
 import re
 import unittest
 from pathlib import Path
+from typing import Any, Dict, Optional
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,6 +20,7 @@ def harness():
                     } for target in node.targets)]
     calls = []
     namespace = {
+        "Optional": Optional, "Dict": Dict, "Any": Any,
         "SMS_ENABLE": True, "SMS_TEST_MODE": False, "SMS_TEST_NUMBER": "",
         "LOG": logging.getLogger(__name__),
         "_digits_only": lambda value: re.sub(r"\D", "", value),
@@ -55,7 +58,8 @@ class VoiceFollowupTemplateTests(unittest.TestCase):
         ns, calls = harness()
         ns["send_sms"]("2125550100", "Sam", "123 Main St", 12)
         self.assertEqual(calls[0]["action"], "enqueue_initial_sms")
-        self.assertIn("my fee is buyer-paid at closing", calls[0]["message"])
+        approved = json.loads((ROOT / "tests/fixtures/sms_approved_opener.json").read_text())
+        self.assertEqual(approved["template"].format(first="Sam", address="123 Main St"), calls[0]["message"])
         self.assertNotIn("Maya", calls[0]["message"])
 
     def test_no_additional_followup_sender_or_trigger_added(self):

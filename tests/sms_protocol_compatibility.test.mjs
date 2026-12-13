@@ -41,6 +41,18 @@ const holidayInsertions = {
 // Preserve the historical fixture hashes. Normalize ONLY these exact approved
 // deltas, so an unrelated change to any original guard still fails the hash.
 const approvedReplacements = {
+  // Only the new review text's additional no-send guard and its audit field.
+  // The other guards, decisions and the historical hash stay unchanged.
+  checkVideoFollowupEligibilityV19_: [{
+    current:
+      '    var copy = normalizeWhitespace_(String(body.reply_text || body.message || ""));\n' +
+      '    var reviewMismatch = isLenderReviewText_(copy) && !matchesCurrentLenderReviewText_(row, metadata, copy);\n' +
+      '    if (reviewMismatch) reason = "Review follow-up name, street or message changed";\n',
+    historical: '',
+  }, {
+    current: '        review_text_changed: reviewMismatch,\n',
+    historical: '',
+  }],
   // Receipt acknowledgement repair, bbe2b431 / Apps 391.
   handleUnifiedSmsPost_: [{
     current:

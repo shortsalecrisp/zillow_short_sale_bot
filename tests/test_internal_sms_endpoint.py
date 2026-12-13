@@ -4445,7 +4445,7 @@ def test_sms_first_person_lender_side_handling_is_self_handling(monkeypatch):
     )
     decision = module._sms_fast_decision({}, "I'm already handling the Lender side")
     assert decision["response_id"] == "self_handling_value"
-    assert "You keep the listing and client relationship" in decision["reply_text"]
+    assert decision["reply_text"] == "Makes sense. Have you already submitted the package to the lender?"
     assert "already have help" not in decision["reply_text"]
 
     provider = module._sms_fast_decision({}, "We already have an attorney handling it.")

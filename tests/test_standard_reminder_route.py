@@ -6,6 +6,7 @@ import sys
 import threading
 import types
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -95,6 +96,8 @@ def assert_deferred(response):
 
 @pytest.mark.parametrize("message", [
     STANDARD,
+    "Hey Jim, one thing I can help with on 22 Test St is reviewing where things stand "
+    "with the lender and identifying anything that could hold up the sale. Would a quick review be helpful?",
     "  " + STANDARD + "\n",
     STANDARD.replace(" ", " \n "),
     STANDARD.replace("\u2014", "-"),
@@ -250,10 +253,8 @@ def test_deferral_then_existing_automatic_pipeline_selects_ready_video_or_same_k
     assert body["first_name"] == "Jim"
     assert body["initial_sent_at"] == context["initial_sent_at"]
     if variant == "video":
-        assert body["message"] == (
-            "Hey just wanted you to see im a real person who can really help you with this short sale.  "
-            "Please reach out if interested!\nhttps://go.crispshortsales.com/v/" + body["video_job_id"]
-        )
+        approved = json.loads((Path(__file__).parent / "fixtures/sms_approved_opener.json").read_text())
+        assert body["message"] == approved["video_followup"] + "\nhttps://go.crispshortsales.com/v/" + body["video_job_id"]
         assert "Jim" not in body["message"]
         assert "https://go.crispshortsales.com/v/" in body["message"]
         assert body["video_speech_proof"]["expected_name"] == "Jim"

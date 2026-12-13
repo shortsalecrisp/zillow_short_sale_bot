@@ -2468,7 +2468,19 @@ function buildSpecificFeeReply_() {
   return "Like i said, no cost at all to you or your client. I charge a flat fee of $5000 to the buyer, paid only if/when the deal closes. The most important thing is to disclose this cost to them in the listing - and then they can account for it in their offer price. Buyers are willing to pay for the service if they know its no extra money out of pocket and will help ensure approval.";
 }
 
+const SMS_FILE_DISCOVERY = {
+  self_handling_value: "Makes sense. Have you already submitted the package to the lender?",
+  file_discovery_offer: "Have you started working with the lender already?",
+  file_discovery_experience: "Are you running into any issues with this particular lender?",
+  file_discovery_obstacle: "What's been holding things up with the lender?",
+  file_discovery_approval: "How long has the lender had the complete package?"
+};
+
 function buildSelfHandlingValueReply_() {
+  return SMS_FILE_DISCOVERY.self_handling_value;
+}
+
+function legacySelfHandlingValueReply_() {
   return "That makes sense. You keep the listing and client relationship; I can take the lender paperwork, calls, and follow-up off your plate. There's no fee to you or the seller and no commission split; the buyer pays my fee at closing. Would a brief call to see if that helps on this file be worthwhile?";
 }
 
@@ -2575,7 +2587,9 @@ function hasDeliveredResponseId_(rowObj, responseId) {
 function getDeliveredResponseId_(text) {
   const t = normalizeWhitespace_(String(text || ""));
   if (isSpecificFeeReplyText_(t)) return "fee_specific";
-  if (t === buildSelfHandlingValueReply_() || isSelfHandlingValueReplyText_(t)) return "self_handling_value";
+  const discovery = discoveryPromptId_(t);
+  if (discovery) return discovery;
+  if (isSelfHandlingValueReplyText_(t)) return "self_handling_value";
   if (t === buildYoniContactCardReply_()) return "contact_card";
   if (t === normalizeWhitespace_("Sounds good—I’ll be here when you’re ready.")) return "self_initiated_contact_ack";
   if (/404-300-9526/.test(t) && /when you(?:'re| are) ready|when you(?:'re| are) free/.test(t.toLowerCase())) return "caller_initiated_call_offer";
@@ -3188,6 +3202,84 @@ function buildPriorityQuestionDecisionV3_(text, rowObj, lastOutbound, receivedAt
   }, t, receivedAt);
 }
 
+function discoveryPromptId_(text) {
+  const t = normalizeWhitespace_(String(text || "")).toLowerCase();
+  return Object.keys(SMS_FILE_DISCOVERY).find(key => SMS_FILE_DISCOVERY[key].toLowerCase() === t) || "";
+}
+
+function hasSentDiscovery_(rowObj) {
+  const last = String(rowObj && rowObj[HEADERS.last_outbound_text] || "");
+  return !!discoveryPromptId_(last) || isSelfHandlingValueReplyText_(last) ||
+    getHistoryArray_(rowObj && rowObj[HEADERS.history_json]).some(entry =>
+      entry && entry.role === "assistant" && (Object.prototype.hasOwnProperty.call(SMS_FILE_DISCOVERY, entry.response_id) ||
+        discoveryPromptId_(entry.text) || isSelfHandlingValueReplyText_(entry.text)));
+}
+
+// A factual answer or agreement to a review never grants permission to call.
+function fileDiscoveryDecision_(text, rowObj, lastOutbound) {
+  if (String(rowObj && rowObj[HEADERS.human_override] || "").toUpperCase() === "TRUE" ||
+      isManualFollowupLocked_(rowObj) || isPriorOptOutConversation_(rowObj) || isOptOutSignal_(text)) return null;
+  const prior = discoveryPromptId_(lastOutbound);
+  const review = /would a quick review be helpful\?$/i.test(lastOutbound);
+  const t = text.replace(/’/g, "'").replace(/^[ .!]+|[ .!]+$/g, "");
+  const positive = /^(?:yes|yeah|yep|sure|absolutely|please do|that would be (?:great|helpful)|ok(?:ay)?)(?:[, ]+(?:please|please do|thanks|thank you|it would|that would be (?:great|helpful)))?$/.test(t) ||
+    (review && /^(?:(?:(?:yes|sure|ok(?:ay)?)[, ]+)?(?:please )?(?:take a look|review it)(?:[, ]+please)?|sounds good(?: to me)?|yes[, ]+i would)$/.test(t));
+  function handoff(reason, type) {
+    return Object.assign(buildManualHandoffDecision_(reason, type),
+      {alert_needed: true, call_booking_status: "interested_no_call"});
+  }
+  if ((prior || review) && isClosedMarketingConversation_(rowObj) &&
+      (positive || /^(?:no|nope|not yet)$/.test(t))) return buildStatePreservingRepeatSuppressionDecision_(rowObj);
+  if (review && /^(?:no|nope|no[, ]+(?:thanks|thank you))$/.test(t)) {
+    return {matched: true, reply_text: getStandardNoCloseoutReply_(), lead_status: "R", conversation_done: true,
+      handoff_needed: false, needs_review: false, block_reply: false, clear_callback: true,
+      call_booking_status: "closed_no_interest", reason: "Agent declined listing review"};
+  }
+  if (review && positive) {
+    return handoff("Agent accepted a listing review by text without requesting a call", "LISTING REVIEW REQUEST");
+  }
+  if (prior && (positive || /^(?:no|nope|not yet|(?:yes[, ]+)?(?:the )?(?:lender|bank) has it|(?:no[, ]+)?(?:i|we) have not|(?:yes[, ]+)?(?:i|we) (?:have|did)|(?:no[, ]+)?(?:(?:i|we) (?:haven't|didn't)|not yet))$/.test(t))) {
+    if (prior === "file_discovery_experience" && positive) {
+      return handoff("Agent confirmed a lender issue without requesting a call", "LENDER ISSUE");
+    }
+    return Object.assign(buildStatePreservingRepeatSuppressionDecision_(rowObj),
+      {reason: "Factual answer to a file question, no call or additional selling requested"});
+  }
+  if (hasDirectQuestionSignal_(text) || isPaymentOrFeeQuestionSignal_(t) || isPhoneCallInterestSignal_(t)) return null;
+  let kind = "";
+  if (/^(?:(?:i|we) (?:don't|do not) have (?:an? )?|(?:i|we) have no |no )offers?(?: yet)?$/.test(t)) {
+    kind = "file_discovery_offer";
+  } else if (/^(?:i|we)(?:'ve| have) (?:done|handled|closed) (?:a lot of|many|several|plenty of|\d+) short[- ]sales(?: before)?$/.test(t)) {
+    kind = "file_discovery_experience";
+  } else if (/^(?:(?:i'm|i am|we're|we are) (?:having trouble getting anywhere|not getting anywhere|stuck)(?: with (?:the )?(?:lender|bank))?|(?:i|we) can(?:not|'t) (?:get anywhere|get (?:the )?(?:bank|lender) to respond))$/.test(t)) {
+    kind = "file_discovery_obstacle";
+  } else if (/^(?:(?:i'm|i am|we're|we are) )?(?:still |just )?waiting (?:on|for) (?:the )?(?:(?:bank|lender|short[- ]sale) )?approval$/.test(t)) {
+    kind = "file_discovery_approval";
+  }
+  if (prior && !isClosedMarketingConversation_(rowObj) && !isSchedulingSignal_(t) && (kind || /\b(?:days?|weeks?|months?|delays?|stuck|losing|lost|denied|rejected|missing|valuation|appraisal|lien|resubmit|unresponsive|won't respond|not responding|no response|can't reach)\b/.test(t)) &&
+      !isSelfHandlingOpportunitySignal_(t) && !isAlreadyHandledSignal_(t) && !isEmailRequestSignal_(t) &&
+      !isPresentServiceInterestSignal_(t) && !isUrgentAuctionReviewSignal_(t) && !isUnmistakableTerminalRejectionSignal_(t)) {
+    return handoff("Agent supplied current file context after a discovery question without requesting a call", "LISTING FILE DETAIL");
+  }
+  if (!kind) return null;
+  const alreadyAnswered = {
+    file_discovery_offer: /\b(?:submitted|submitting|sent in|contacted|(?:working|spoke|talking|in touch) with (?:the )?(?:lender|bank))\b/,
+    file_discovery_experience: /\b(?:no (?:issues?|problems?)|unresponsive|valuation|lost (?:the )?paperwork|not responding)\b/,
+    file_discovery_obstacle: /\b(?:unresponsive|appraisal|valuation|lost (?:the )?paperwork|no response|not responding|rejected)\b/,
+    file_discovery_approval: /\b(?:days?|weeks?|months?|since)\b/
+  };
+  const known = getHistoryArray_(rowObj && rowObj[HEADERS.history_json]).some(entry =>
+    entry && entry.role === "agent" && (alreadyAnswered[kind].test(String(entry.text || "").toLowerCase()) ||
+      isOutsideHelpSignal_(entry.text)));
+  if (known || isClosedMarketingConversation_(rowObj) || hasSentDiscovery_(rowObj)) {
+    return Object.assign(buildStatePreservingRepeatSuppressionDecision_(rowObj),
+      {reason: "Closed or previously qualified file, no repeat discovery question"});
+  }
+  return {matched: true, reply_text: SMS_FILE_DISCOVERY[kind], response_id: kind, lead_status: "Y",
+    conversation_done: false, handoff_needed: false, needs_review: false, block_reply: false,
+    reason: "Asked one question about the current listing: " + kind};
+}
+
 function applyFastRules_(text, rowObj, receivedAt) {
   const t = normalizeWhitespace_(String(text || "").toLowerCase());
   const lastOutbound = normalizeWhitespace_(String(rowObj && rowObj[HEADERS.last_outbound_text] || ""));
@@ -3302,6 +3394,8 @@ function applyFastRules_(text, rowObj, receivedAt) {
     );
   }
 
+  const discovery = fileDiscoveryDecision_(t, rowObj, lastOutbound);
+  if (discovery) return discovery;
   const terminal = buildTerminalCoverageDecisionV4_(t, rowObj);
   if (terminal) return terminal;
   if (/^(?:thanks[ ,!]+(?:yoni[ ,!]+)?)?(?:yes|yeah|yep|i do)[.! ]*$/.test(t) &&
@@ -3584,6 +3678,24 @@ function applyFastRules_(text, rowObj, receivedAt) {
   }
 
   if (isSelfHandlingOpportunitySignal_(t)) {
+    if (isOutsideHelpSignal_(t)) {
+      return {matched: true, reply_text: getProviderAwareCloseoutReply_(t), lead_status: "H",
+        conversation_done: true, handoff_needed: false, needs_review: false, block_reply: false,
+        call_booking_status: "closed_no_interest", clear_callback: true,
+        reason: "Existing outside help takes precedence over a discovery question"};
+    }
+    if (hasSentDiscovery_(rowObj)) return buildSelfHandlingRepeatCloseDecision_();
+    const priorAgentTexts = getHistoryArray_(rowObj && rowObj[HEADERS.history_json])
+      .filter(entry => entry && entry.role === "agent").map(entry => String(entry.text || "").toLowerCase());
+    const known = [t].concat(priorAgentTexts).join(" ");
+    if (isClosedMarketingConversation_(rowObj) ||
+        /\b(?:submitted|submitting|sent in|approved|waiting (?:on|for) approval|under review|all set|covered|no need)\b/.test(known) ||
+        priorAgentTexts.some(isOutsideHelpSignal_)) {
+      return {matched: true, reply_text: "", lead_status: "R", conversation_done: true,
+        handoff_needed: false, needs_review: false, block_reply: true, clear_callback: true,
+        call_booking_status: "closed_no_interest",
+        reason: "Self-handled file with known status or prior closure, no additional question"};
+    }
     return {
       matched: true,
       reply_text: buildSelfHandlingValueReply_(),
@@ -3592,7 +3704,7 @@ function applyFastRules_(text, rowObj, receivedAt) {
       handoff_needed: false,
       needs_review: false,
       block_reply: false,
-      reason: "Agent is handling the short sale themselves; gave one value response"
+      reason: "Agent is handling the short sale themselves; gave one package status question"
     };
   }
 
@@ -6287,7 +6399,7 @@ function coerceSmsTextLeadStatus_(candidateStatus) {
 
 function isSelfHandlingValueReplyText_(text) {
   const t = normalizeWhitespace_(String(text || "").toLowerCase());
-  if (t === buildSelfHandlingValueReply_().toLowerCase() ||
+  if (t === buildSelfHandlingValueReply_().toLowerCase() || t === legacySelfHandlingValueReply_().toLowerCase() ||
       t.indexOf("i understand, and i help a lot of agents in the same situation") !== -1) return true;
   return (t.indexOf("i can take the lender side off your plate") !== -1 ||
       t.indexOf("i can take lender side off your plate") !== -1) &&
@@ -6746,7 +6858,7 @@ IMPORTANT BEHAVIOR:
 - If they ask what it costs, how much, or what my fee is, answer $5,000 directly even the first time: "${buildSpecificFeeReply_()}"
 - If they negotiate my fee or request a discount, hand off. A different question about buyer costs, disclosure, or who brings the buyer is not automatically a loop or rejection.
 - For concerns about the buyer lowering an offer to account for the fee, say: "${buildBuyerCostConcernReply_()}" Never promise buyer acceptance or say it is never an issue.
-- For neutral self-handling, use one respectful value explanation: "${buildSelfHandlingValueReply_()}". Do not repeat that pitch after a second refusal or when they already have another provider.
+- For neutral self-handling, ask one package status question only if unanswered: "${buildSelfHandlingValueReply_()}". Do not repeat that pitch after a second refusal or when they already have another provider.
 - When an agent describes a failed prior processor, acknowledge the experience and explain concrete scope: "${buildFailedProviderReply_()}"
 - Never mention 1%, fee ranges, commission split percentages, or any made-up pricing details
 - For general experience or tenure, say: "${buildExperienceTrackRecordReply_()}". Never guarantee a closing. An exact closed-deal count is not supplied: acknowledge that it needs verification and route that part for personal follow-up.
