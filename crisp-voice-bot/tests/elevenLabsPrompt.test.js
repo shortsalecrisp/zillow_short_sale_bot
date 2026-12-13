@@ -159,7 +159,7 @@ test("payer corrections get the substantive answer while preserving other questi
 });
 test("fees give the approved amount and terms while timing stays file-specific", () => {
   const s = section("Answer library");
-  assert.match(s, /The fee is \$5,000, paid by the buyer at closing only if the deal closes\. There is no fee to you or the seller/);
+  assert.ok(s.includes("You and the seller pay nothing, and your commission stays yours. The key is disclosing the fee up front so buyers can factor it into their offer. It’s a flat $5,000 paid by the buyer at closing, only if the sale closes."));
   assert.match(s, /Give this complete answer, then wait\. Do not append a Yoni offer, qualification question, or transfer pitch/);
   assert.match(s, /Timing depends on the lender and the file\. Yoni can assess where this one stands/);
   assert.match(s, /Do not offer a 60-to-90-day estimate as though this file has been assessed/);

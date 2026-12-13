@@ -1,3 +1,4 @@
+import { getAutomaticVoiceRetryTrial, getVoiceRetryTrial, type VoiceRetryTrial } from "./voiceRetryTrial";
 import { readWithSheetsQuota } from "./sheetsReadQuota";
 import axios, { AxiosError } from "axios";
 import type { sheets_v4 } from "googleapis";
@@ -44,6 +45,7 @@ import {
   getNextVoiceBotFirstAttemptWindowStart,
   getNextVoiceBotFollowupAttemptWindowStart,
   getVoiceBotAgentTimeZone,
+  getVoiceBotLocalDateKey,
   getVoiceBotTimeZoneResolution,
   getVoiceBotPreferredCallWindowName,
   isRetryableVoiceBotResult,
@@ -97,6 +99,7 @@ export type VoiceQueueCandidate = {
   callWindow: string;
   agentTimeZone: string;
   overdueNoStartRecovery: boolean;
+  retryTrial?: VoiceRetryTrial;
 };
 
 export type VoiceQueueResult = {
@@ -123,6 +126,7 @@ export type VoiceQueueResult = {
     rowNumber: number;
     callAttemptNumber: 1 | 2;
     dueAtEt: string;
+    retryTrial?: VoiceRetryTrial;
     localWindow: string;
     agentTimeZone: string;
   }>;
@@ -130,6 +134,7 @@ export type VoiceQueueResult = {
     rowNumber: number;
     callAttemptNumber: 1 | 2;
     dueAtEt: string;
+    retryTrial?: VoiceRetryTrial;
     localWindow: string;
     agentTimeZone: string;
   }>;
@@ -231,6 +236,9 @@ export function getScheduledVoiceNoStartRecoveryPlan(
   const agentTimeZone = getVoiceBotAgentTimeZone(rowValues);
   const normalizedPhone = normalizePhoneToE164(rowValues[VOICE_BOT_COL_PHONE - 1]);
   if (!agentTimeZone || !normalizedPhone) return undefined;
+  // Never turn a missed experimental afternoon into a fresh morning start.
+  // The existing evidence-gated overdue fallback owns that missed slot.
+  if (callAttemptNumber === 2 && getAutomaticVoiceRetryTrial(rowValues, agentTimeZone)) return undefined;
   const replacementAt = getNextVoiceBotFirstAttemptWindowStart(
     new Date(now.getTime() + 24 * 60 * 60_000),
     agentTimeZone,
@@ -347,6 +355,7 @@ function candidateSummary(candidate: VoiceQueueCandidate) {
     rowNumber: candidate.rowNumber,
     callAttemptNumber: candidate.callAttemptNumber,
     dueAtEt: formatVoiceBotDateEt(candidate.dueAt),
+    ...(candidate.retryTrial ? { retryTrial: candidate.retryTrial } : {}),
     localWindow: candidate.callWindow,
     agentTimeZone: candidate.agentTimeZone,
   };
@@ -574,7 +583,16 @@ export function getVoiceBotCallCandidateFromRowValues(
   }
 
   const recoveryDays = providerStartRecovery ? 1 : 0;
-  const nextAttemptAt = getNextVoiceBotFollowupAttemptWindowStart(firstAttemptSentAt, agentTimeZone, recoveryDays);
+  const trial = normalizeMarker(rowValues[VOICE_BOT_COL_CALL_TIME_BUCKET - 1]) === "voice_call_2_due"
+    ? getVoiceRetryTrial(firstAttemptSentAt, agentTimeZone, normalizedPhone, firstAttemptResult) : undefined;
+  const nextAttemptAt = trial ? new Date(trial.dueAt)
+    : getNextVoiceBotFollowupAttemptWindowStart(firstAttemptSentAt, agentTimeZone, recoveryDays);
+  // Do not borrow a different date after capacity holds, a delayed final result,
+  // a changed schedule or a restart. Keep the normal inbound and receipt checks.
+  if (trial && (!automaticColdRetry || scheduledFor?.getTime() !== nextAttemptAt.getTime() ||
+      getVoiceBotLocalDateKey(now, agentTimeZone) !== getVoiceBotLocalDateKey(nextAttemptAt, agentTimeZone) ||
+      normalizeString(rowValues[VOICE_BOT_COL_CALL_2_SENT - 1]) ||
+      normalizeString(rowValues[VOICE_BOT_COL_CALL_2_RESULT - 1]))) return undefined;
   const candidateDueAt = getNextVoiceBotFirstAttemptWindowStart(
     !automaticColdRetry && scheduledFor && scheduledFor > nextAttemptAt ? scheduledFor : nextAttemptAt,
     agentTimeZone, normalizedPhone, getDueAtCallWindowName(nextAttemptAt, agentTimeZone),
@@ -592,7 +610,7 @@ export function getVoiceBotCallCandidateFromRowValues(
     return undefined;
   }
 
-  return buildVoiceBotCandidate(
+  const candidate = buildVoiceBotCandidate(
     rowNumber,
     rowValues,
     2,
@@ -601,6 +619,7 @@ export function getVoiceBotCallCandidateFromRowValues(
     agentTimeZone,
     overdueNoStartRecovery,
   );
+  return candidate && trial ? { ...candidate, retryTrial: trial } : candidate;
 }
 
 export function getVoiceBotCallCandidatesFromRows(

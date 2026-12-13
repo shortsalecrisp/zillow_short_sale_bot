@@ -5,6 +5,7 @@ import { getElevenLabsVoiceExperimentStatus } from "./lib/elevenLabsVoiceVariant
 import { getElevenLabsRuntimeExperimentStatus } from "./lib/elevenLabsRuntimeExperiment";
 import { VOICE_CONVERSATION_POLICY_VERSION } from "./lib/elevenLabsConversationPolicy";
 import { getVoiceBotCallWindowsForDay } from "./lib/voiceSheet";
+import { VOICE_RETRY_TRIAL } from "./lib/voiceRetryTrial";
 import { getProviderCircuitStatus } from "./lib/providerCircuitBreaker";
 import { getProviderStartFailureStatus } from "./lib/providerStartFailureAlert";
 import { FINAL_RECEIPT_CIRCUIT_THRESHOLD, FINAL_RECEIPT_STALE_AFTER_MINUTES, INBOUND_QUIET_PERIOD_MS } from "./lib/voiceSafety";
@@ -73,6 +74,12 @@ app.get("/experiment-status", (_req: Request, res: Response) => {
       coldRetryPolicy: "next_eligible_call_slot",
       coldRetryBusinessDays: null,
       coldRetryMorning: "same_weekday_afternoon",
+      retryTimingTrial: {
+        ...VOICE_RETRY_TRIAL,
+        enrollment: "first_local_morning_no_answer_or_voicemail",
+        assignment: "stable_normalized_phone_50_50",
+        arms: ["same_afternoon", "next_afternoon"],
+      },
       coldRetryAfternoon: "next_weekday_morning",
       coldRetryMaxAttempts: 2,
       providerStartRecoveryBusinessDays: 1,

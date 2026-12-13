@@ -1,3 +1,4 @@
+import { getAutomaticVoiceRetryTrial, getVoiceRetryTrial } from "./voiceRetryTrial";
 import { readWithSheetsQuota } from "./sheetsReadQuota";
 import type { sheets_v4 } from "googleapis";
 import { config } from "./config";
@@ -30,6 +31,7 @@ import {
   VOICE_BOT_COL_LIVE_TRANSFER_COMPLETED,
   VOICE_BOT_COL_LIVE_TRANSFER_REQUESTED,
   VOICE_BOT_COL_RESPONSE_STATUS,
+  VOICE_BOT_COL_PHONE,
   VOICE_BOT_COL_VM_LEFT,
   VOICE_BOT_COL_VOICE_NOTES,
   VOICE_BOT_PROVIDER_QUOTA_RETRY_DELAY_MINUTES,
@@ -151,11 +153,14 @@ function addSchedulingWrites(
       addWrite(writes, VOICE_BOT_COL_CALL_TIME_BUCKET, "call_time_bucket", "listing_timezone_review_required");
       return;
     }
-    const nextAttemptAt = getNextVoiceBotFollowupAttemptWindowStart(firstAttemptSentAt, timeZone, callResult === "call_start_failed" ? 1 : 0);
+    const trial = getVoiceRetryTrial(firstAttemptSentAt, timeZone, rowValues[VOICE_BOT_COL_PHONE - 1], callResult);
+    const nextAttemptAt = trial?.dueAt ?? getNextVoiceBotFollowupAttemptWindowStart(
+      firstAttemptSentAt, timeZone, callResult === "call_start_failed" ? 1 : 0,
+    ).toISOString();
 
     // Protected dispositions are checked above; only the blank retry lane is released.
     clearWrite(writes, VOICE_BOT_COL_LEAD_STATUS_CODE, "leadStatusCode_retry_cleared");
-    addWrite(writes, VOICE_BOT_COL_CALL_SCHEDULED_FOR, "call_scheduled_for", nextAttemptAt.toISOString());
+    addWrite(writes, VOICE_BOT_COL_CALL_SCHEDULED_FOR, "call_scheduled_for", nextAttemptAt);
     addWrite(writes, VOICE_BOT_COL_CALL_ELIGIBLE, "call_eligible", "yes");
     addWrite(writes, VOICE_BOT_COL_CALL_TIME_BUCKET, "call_time_bucket", "voice_call_2_due");
     return;
@@ -523,6 +528,12 @@ async function writeVoiceLeadRow(
       String(verifiedRow[write.columnNumber - 1] ?? "").trim() !== write.value.trim());
     if (mismatches.length > 0) {
       throw new Error(`${updates.voiceOutcomeRecoveryProof ? "Recovered outcome" : finalUnanswered ? "Final unanswered disposition" : "Voice disposition"} readback mismatch for row ${rowNumber}: ${fieldsWritten(mismatches).join(", ")}`);
+    }
+    if (writes.some(w => w.columnNumber === VOICE_BOT_COL_CALL_TIME_BUCKET && w.value === "voice_call_2_due")) {
+      const trial = getAutomaticVoiceRetryTrial(verifiedRow, getVoiceBotAgentTimeZone(verifiedRow));
+      if (trial && parseVoiceBotDate(verifiedRow[VOICE_BOT_COL_CALL_SCHEDULED_FOR - 1])?.toISOString() === trial.dueAt) {
+        logger.info("Voice retry trial schedule verified", { rowNumber, ...trial });
+      }
     }
     logger.info(verifiedDisposition ? "Google Sheets reviewed classification verified by readback" : terminalReceiptVerified && receiptOnlyPersistence ? "Google Sheets protected terminal receipt verified by readback" : finalUnanswered ? "Google Sheets final unanswered disposition verified by readback" : "Google Sheets retry scheduling verified by readback", {
       spreadsheetId: config.googleSheets.sheetId,

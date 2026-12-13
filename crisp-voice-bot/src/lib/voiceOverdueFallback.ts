@@ -1,4 +1,5 @@
 import axios, { type AxiosInstance } from "axios";
+import { getAutomaticVoiceRetryTrial } from "./voiceRetryTrial";
 import { config } from "./config";
 import { logger } from "./logger";
 import { hasUnresolvedVoiceStart } from "./voiceTransportRecovery";
@@ -105,7 +106,8 @@ export function getVoiceOverdueFallbackPlan(
   const followupSent = parseVoiceBotDate(values[23]);
   if (!firstSent && !followupSent) return undefined;
   const providerRecovery = ["call_start_failed", "call_start_receipt_missing"].includes(firstResult);
-  const policyDue = firstSent
+  const trial = firstSent && getAutomaticVoiceRetryTrial(values, agentTimeZone);
+  const policyDue = trial ? new Date(trial.dueAt) : firstSent
     ? getNextVoiceBotFollowupAttemptWindowStart(firstSent, agentTimeZone, providerRecovery ? 1 : 0)
     : getNextVoiceBotFirstAttemptWindowStart(followupSent!, agentTimeZone, phone);
   const scheduled = parseVoiceBotDate(values[31]);
@@ -113,7 +115,10 @@ export function getVoiceOverdueFallbackPlan(
   const automaticRetry = firstSent && normalizeString(values[30]) === "voice_call_2_due";
   const anchors = [original, blockedBeforeConnection ? recordedFirstStart : undefined,
     automaticRetry ? policyDue : scheduled ?? policyDue].filter((d): d is Date => Boolean(d));
-  const scheduledFor = anchors.sort((a, b) => a.getTime() - b.getTime())[0];
+  // A deferral must also defer the missed-window deadline for WF-N. A later
+  // explicit replacement date never authorizes an earlier email release.
+  const scheduledFor = trial ? (scheduled && scheduled > policyDue ? scheduled : policyDue)
+    : anchors.sort((a, b) => a.getTime() - b.getTime())[0];
   if (scheduledFor < config.voiceQueue.minCandidateDueAt) return undefined;
   const deadline = getVoiceMissedWindowDeadline(scheduledFor, agentTimeZone);
   if (now < deadline) return undefined;

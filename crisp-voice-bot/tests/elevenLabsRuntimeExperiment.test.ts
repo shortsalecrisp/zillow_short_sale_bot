@@ -211,7 +211,7 @@ test("r36 preserves r35 as a separate completed phase and requires exact final i
 });
 
 test("r37 keeps r36 receipts at their original release and excludes the mixed transition second", () => {
-  const [old, current] = ELEVENLABS_V4_PRODUCTION_RELEASES.slice(-2);
+  const [old, current] = ELEVENLABS_V4_PRODUCTION_RELEASES.slice(8, 10);
   assert.equal(old.releaseId, "maya_v4_production_20261207_r36");
   assert.equal(old.releaseEndedAt, current.releaseStartedAt);
   assert.equal(current.releaseId, "maya_v4_production_20261208_r37");
@@ -223,4 +223,19 @@ test("r37 keeps r36 receipts at their original release and excludes the mixed tr
   assert.equal(v4ProductionReceiptRelease({...r,versionId:old.versionId,startTimeUnixSecs:second-1})?.releaseId,old.releaseId);
   assert.equal(v4ProductionReceiptRelease({...r,versionId:current.versionId,startTimeUnixSecs:second+1})?.releaseId,current.releaseId);
   assert.equal(v4ProductionReceiptRelease({...r,versionId:old.versionId,startTimeUnixSecs:second+1}),null);
+});
+
+test("r38 admits only the verified fee revision and preserves r37 receipts", () => {
+  const [old, current] = ELEVENLABS_V4_PRODUCTION_RELEASES.slice(9, 11);
+  assert.equal(old.releaseId, "maya_v4_production_20261208_r37");
+  assert.equal(old.releaseEndedAt, current.releaseStartedAt);
+  assert.equal(current.releaseId, "maya_v4_production_20261213_r38");
+  const second = Math.floor(Date.parse(current.releaseStartedAt) / 1000);
+  const receipt = {finalReceiptMatched:true,testMode:false,durationSecs:20,branchId:ELEVENLABS_V4_PRODUCTION.branchId};
+  const at = (versionId: string, startTimeUnixSecs: number) => v4ProductionReceiptRelease({...receipt, versionId, startTimeUnixSecs});
+  assert.equal(at(old.versionId, second-1)?.releaseId, old.releaseId);
+  assert.equal(at(old.versionId, second), null);
+  assert.equal(at(current.versionId, second-1), null);
+  assert.equal(at(current.versionId, second+1)?.releaseId, current.releaseId);
+  assert.equal(at(old.versionId, second+1), null);
 });

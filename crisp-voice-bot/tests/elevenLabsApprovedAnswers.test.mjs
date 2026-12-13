@@ -79,7 +79,7 @@ test('explicit no-contact wording has priority over earlier callback or transfer
 });
 test('fee answers give the approved amount, payer and closing contingency without a handoff pitch', () => {
   for (const text of [
-    "The fee is $5,000, paid by the buyer at closing only if the deal closes. There is no fee to you or the seller.",
+    "You and the seller pay nothing, and your commission stays yours. The key is disclosing the fee up front so buyers can factor it into their offer. It’s a flat $5,000 paid by the buyer at closing, only if the sale closes.",
     "The buyer typically pays the flat fee, only if the deal closes.",
     "It can affect the buyer's total budget. Yoni can explain the fee and offer structure before you decide.",
   ]) assert.ok(library.includes(text), text);
