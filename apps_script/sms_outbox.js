@@ -251,7 +251,14 @@ function queueHandoffEmailV11_(payload) {
   var eventKey = String(message.event_key || "").trim();
   if (!to || !subject || !body) throw new Error("Handoff email requires to, subject, and body");
 
-  installSmsOutboxTriggers_();
+  var envelope = {to: to, subject: subject, body: body, event_key: eventKey};
+  if (message.priority_now) {
+    envelope.priority_now = message.priority_now;
+    envelope.source_phone = message.priority_now.source_phone;
+    ensureSmsOutboxTriggersBestEffortV14_();
+  } else {
+    installSmsOutboxTriggers_();
+  }
   var digest = Utilities.computeDigest(
     Utilities.DigestAlgorithm.SHA_256,
     [to.toLowerCase(), subject, body].join("\n---\n")
@@ -268,7 +275,7 @@ function queueHandoffEmailV11_(payload) {
     // appendRow is atomic at the Sheet boundary. A duplicate row is safer
     // than losing a terminal handoff; the drain dedupes by deterministic ID.
     sheet.appendRow([
-      new Date(), "queued", emailId, JSON.stringify({ to: to, subject: subject, body: body, event_key: eventKey }),
+      new Date(), "queued", emailId, JSON.stringify(envelope),
       0, "Queued without dedupe lock after contention", "", "", ""
     ]);
     return { ok: true, queued: true, email_id: emailId, lock_fallback: true };
@@ -289,14 +296,15 @@ function queueHandoffEmailV11_(payload) {
     }
 
     sheet.appendRow([
-      new Date(), "queued", emailId, JSON.stringify({ to: to, subject: subject, body: body, event_key: eventKey }),
+      new Date(), "queued", emailId, JSON.stringify(envelope),
       0, "", "", "", ""
     ]);
   } finally {
     lock.releaseLock();
   }
   try {
-    drainHandoffEmailOutboxV11_();
+    if (message.priority_now) drainAvailableNowEmailV1_(emailId);
+    else drainHandoffEmailOutboxV11_();
   } catch (_) {}
   return { ok: true, queued: true, email_id: emailId };
 }
@@ -368,9 +376,62 @@ function queueCoalescedHandoffEmailV18_(payload) {
   }
 }
 
+// A queue delay, cancellation or newer inbound must never become a fresh
+// callback alert. Verify the current identity and the newest queued turn,
+// including a STOP which has been received but has not yet been processed.
+function availableNowFreshV1_(event) {
+  try {
+    if (!event || !event.message_id || !(Date.now() < Date.parse(event.expires_at))) return false;
+    var phone = event.source_phone;
+    var sheet = getSheet_();
+    var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+    var matches = [];
+    sheet.getRange(2, headers.indexOf(HEADERS.phone) + 1, sheet.getLastRow() - 1, 1)
+      .getValues().forEach(function(row, index) {
+        if (normalizePhone_(row[0]) === phone) matches.push(index + 2);
+      });
+    if (matches.length !== 1) return false;
+    var values = sheet.getRange(matches[0], 1, 1, headers.length).getValues()[0];
+    var current = {};
+    headers.forEach(function(h, i) { current[h] = values[i]; });
+    if (String(current[HEADERS.listing_address]) !== event.listing_address ||
+        String(current[HEADERS.agent_name]) !== event.agent_name ||
+        normalizeHandledInboundText_(current[HEADERS.last_inbound_text]) !== normalizeHandledInboundText_(event.last_message) ||
+        !availableNowEventV1_(current, {phone: phone, message_id: event.message_id, received_at: event.received_at},
+          event.last_message)) return false;
+    var inbound = getSmsSpreadsheet_().getSheetByName("sms_inbound_queue");
+    var turns = inbound.getRange(2, 5, inbound.getLastRow() - 1, 3).getValues();
+    for (var i = turns.length - 1; i >= 0; i--) {
+      if (normalizePhone_(turns[i][1]) !== phone) continue;
+      return String(turns[i][0]) === event.message_id &&
+        normalizeHandledInboundText_(turns[i][2]) === normalizeHandledInboundText_(event.last_message) &&
+        Date.now() < Date.parse(event.expires_at);
+    }
+  } catch (_) {}
+  return false;
+}
+
+function recordAvailableNowTimingV1_(event, stage) {
+  try {
+    var now = Date.now();
+    var queued = now - Date.parse(event.queue_created_at);
+    var handset = now - Date.parse(event.received_at);
+    var queueKnown = isFinite(queued) && queued >= 0;
+    var handsetKnown = !event.handset_minute_only && isFinite(handset) && handset >= 0;
+    console.log(JSON.stringify({type: "SMS_AVAILABLE_NOW", stage: stage, event_key: event.event_key,
+      queue_latency_ms: queueKnown ? queued : null, queue_under_60s: queueKnown ? queued < 60000 : null,
+      handset_minute_only: !!event.handset_minute_only,
+      handset_latency_ms: handsetKnown ? handset : null, handset_under_60s: handsetKnown ? handset < 60000 : null}));
+  } catch (_) {}
+}
+
 function drainHandoffEmailOutboxV11_() {
+  return drainAvailableNowEmailV1_("");
+}
+
+function drainAvailableNowEmailV1_(preferredId) {
   if (typeof smsMigrationActiveV1_ === "function" && smsMigrationActiveV1_()) return { ok: true, maintenance: true, processed: 0 };
-  reconcileUncertainHandoffEmailV11_();
+  if (!preferredId) reconcileUncertainHandoffEmailV11_();
   var ss = getSmsSpreadsheet_();
   var sheet = ss.getSheetByName("sms_handoff_email_outbox");
   if (!sheet || sheet.getLastRow() < 2) return { ok: true, processed: 0 };
@@ -385,16 +446,24 @@ function drainHandoffEmailOutboxV11_() {
     var rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, SMS_HANDOFF_EMAIL_HEADERS_.length).getValues();
     var activeIds = {};
     var activeEvents = {};
+    var activeWindows = {};
     rows.forEach(function(row) {
       var rowStatus = String(row[1] || "");
       if (["claimed", "reconciling", "sent", "uncertain"].indexOf(rowStatus) !== -1) {
         activeIds[String(row[2] || "")] = true;
+        if (String(row[3] || "").indexOf('"priority_now":') !== -1) {
+          try {
+            var live = JSON.parse(row[3]).priority_now;
+            if (live && Date.parse(live.expires_at) > Date.now()) activeWindows[live.source_phone] = true;
+          } catch (_) {}
+        }
         var eventKey = getHandoffEmailEventKeyV16_(row);
         var createdAt = new Date(row[0]).getTime();
         if (eventKey && createdAt) activeEvents[eventKey] = Math.max(activeEvents[eventKey] || 0, createdAt);
       }
     });
     for (var i = 0; i < rows.length; i++) {
+      if (preferredId && String(rows[i][2]) !== preferredId) continue;
       var status = String(rows[i][1] || "");
       var leaseUntil = new Date(rows[i][8]).getTime();
       if (status === "claimed" && (!leaseUntil || leaseUntil < Date.now())) {
@@ -441,6 +510,27 @@ function drainHandoffEmailOutboxV11_() {
         payload = null;
         continue;
       }
+      if (payload.priority_now) {
+        if (activeWindows[payload.source_phone]) {
+          sheet.getRange(rowNumber, 2).setValue("duplicate");
+          rowNumber = 0;
+          payload = null;
+          continue;
+        }
+        if (!availableNowFreshV1_(payload.priority_now)) {
+          // Preserve the normal owner review when availability has expired or
+          // cannot be verified. Never expose an obsolete call-now instruction.
+          payload.subject = payload.subject.replace(/^AVAILABLE NOW - /, "LEAD UPDATE - ");
+          payload.body = "Check the latest conversation and contact preference. Current availability is unconfirmed.\n\n" +
+            payload.body.slice(payload.body.indexOf("Handoff Reason:"));
+          delete payload.priority_now;
+          emailId = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,
+            [String(payload.to).toLowerCase(), payload.subject, payload.body].join("\n---\n"))
+            .map(function(v) { return (v + 256).toString(16).slice(-2); }).join("").slice(0, 32);
+          claimedEmailRow[2] = emailId;
+          claimedEmailRow[3] = JSON.stringify(payload);
+        }
+      }
       claimedEmailRow[1] = "claimed";
       claimedEmailRow[4] = Number(rows[i][4] || 0) + 1;
       claimedEmailRow[7] = leaseToken;
@@ -459,12 +549,25 @@ function drainHandoffEmailOutboxV11_() {
   if (!rowNumber || !payload) return { ok: true, processed: 0 };
 
   try {
+    if (payload.priority_now) recordAvailableNowTimingV1_(payload.priority_now, "mail_requested");
     MailApp.sendEmail({ to: payload.to, subject: payload.subject, body: payload.body });
   } catch (err) {
     sheet.getRange(rowNumber, 2).setValue("queued");
     sheet.getRange(rowNumber, 6).setValue(String(err));
     sheet.getRange(rowNumber, 8, 1, 2).setValues([["", ""]]);
     throw err;
+  }
+
+  if (payload.priority_now) {
+    recordAvailableNowTimingV1_(payload.priority_now, "mail_accepted");
+    // Never requeue an accepted owner email because a secondary alert failed.
+    try {
+      if (typeof notifyAvailableNowOwnerV1_ === "function" && availableNowFreshV1_(payload.priority_now)) {
+        notifyAvailableNowOwnerV1_(payload.priority_now);
+      }
+    } catch (_) {
+      recordAvailableNowTimingV1_(payload.priority_now, "device_failed");
+    }
   }
 
   // MailApp returning successfully is the delivery boundary. Never retry that
@@ -584,6 +687,70 @@ function getPendingSmsHeaders_() {
   return SMS_PENDING_SEND_HEADERS_.slice();
 }
 
+function initialOpenerCopies_(current) {
+  var first = normalizeWhitespace_(String(current[0] || ""));
+  var street = normalizeWhitespace_(String(current[4] || "").split(",")[0]);
+  var approvedText = "Hi " + first + ", this is Yoni Kutler with Crisp Short Sales. I specialize in helping agents and homeowners " +
+    "with the short sale process and can handle the entire process for you like all the paperwork, phone calls, " +
+    "and coordination that will be required to obtain lender approval. There is no cost to the agent or homeowner " +
+    "for this service - so its completely free to you and your client and i have almost 20 years of experience " +
+    "doing nothing but short sales every single day - so im confident i can help you if youre interested. " +
+    "Do you have some time for a quick call to go over your listing and what we do?";
+  var addressedText = approvedText.replace("Crisp Short Sales.",
+    "Crisp Short Sales reaching out about the listing on " + street + ".");
+  var medium = "Hi " + first + ", this is Yoni Kutler with Crisp Short Sales about your listing on " + street + ". " +
+    "I've specialized in short sales for almost 20 years. I can handle the paperwork, calls and coordination " +
+    "with the lender at no cost to you or the homeowner. " +
+    "Do you have some time for a quick call to go over your listing and what we do?";
+  return { addressFree: approvedText, full: addressedText, medium: medium };
+}
+
+function isMediumInitialOpener_(text) {
+  return String(text || "").indexOf("I've specialized in short sales for almost 20 years. I can handle the paperwork, calls and coordination") !== -1;
+}
+
+// Pin both copies to the same current CRM identity and recheck on claim and
+// send-start. A queued message remains assigned even after enrollment closes.
+function initialOpenerHold_(outboxRow, enrolling) {
+  var identity = parseInitialSmsIdentityV27_(outboxRow);
+  var text = String(outboxRow[5] || "");
+  var tag = identity && identity.opener_comparison;
+  if (!tag) return isMediumInitialOpener_(text) && /^initial-/.test(String(outboxRow[3] || ""))
+    ? "Initial opener trial assignment is missing" : "";
+  try {
+    var row = identity.crm_row;
+    var phone = normalizePhone_(outboxRow[4]);
+    var stamp = Date.parse(tag.enrolled_at);
+    var created = new Date(outboxRow[0]).getTime();
+    if (tag.version !== "agent-opener-v1" || !Number.isInteger(row) || row < 2 || Number(outboxRow[17]) !== row ||
+        !identity.stable_id || phone.length !== 10 || !isFinite(created) || !isFinite(stamp) ||
+        new Date(stamp).toISOString() !== tag.enrolled_at || stamp < Date.parse("2026-12-28T05:00:00Z") ||
+        stamp >= Date.parse("2027-04-27T05:00:00Z") || stamp > created + 60000 ||
+        created < Date.parse("2026-12-28T05:00:00Z")) return "Initial opener trial needs a verified intake";
+    var seed = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, tag.version + ":" + phone);
+    var arm = (seed[0] & 255) < 128 ? "full" : "medium";
+    var hash = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text).slice(0, 8)
+      .map(function(n) { return (n + 256).toString(16).slice(-2); }).join("");
+    var messageId = "initial-" + row + "-" + hash;
+    if (arm !== tag.assigned_arm || messageId !== outboxRow[3] || "render-" + messageId !== outboxRow[2])
+      return "Initial opener trial assignment or message changed";
+    var sheet = getSheet_();
+    var current = sheet.getRange(row, 1, 1, 45).getValues()[0];
+    var currentStable = String(current[27] || "").trim();
+    if ((currentStable !== identity.stable_id && !(enrolling && sheet.getRange(row, 28).getFormula())) ||
+        normalizePhone_(current[2]) !== phone || !String(current[0] || "").trim() || !String(current[4] || "").trim() ||
+        identity.listing_address !== normalizeWhitespace_(String(current[4])) || text !== initialOpenerCopies_(current)[arm])
+      return "Initial opener trial listing or contact changed";
+    if ([7,8,9,11,12,13,14,21,22,23,43,44].some(function(k) { return String(current[k] || "").trim(); }) ||
+        ["", "N"].indexOf(String(current[10] || "").trim().toUpperCase()) === -1 ||
+        ["", "[]"].indexOf(String(current[17] || "").trim()) === -1 ||
+        [16,19].some(function(k) { return ["", "FALSE", "NO", "0"].indexOf(String(current[k] || "").trim().toUpperCase()) === -1; }) ||
+        String(current[25] || "").indexOf("CODEX_CORRECTED_PHONE_CONTACT_V1") !== -1)
+      return "Initial opener trial now has contact or suppression evidence";
+    return "";
+  } catch (_) { return "Initial opener trial cannot be verified"; }
+}
+
 function freezeInitialSmsIdentityV22_(metadata, phone, replyText, messageId, requestId, pendingRows) {
   try {
     var sheet = getSheet_();
@@ -615,17 +782,13 @@ function freezeInitialSmsIdentityV22_(metadata, phone, replyText, messageId, req
       " listed as a short sale. I can take the lender paperwork, calls, and follow-up off your plate. " +
       "There's no service fee to you or the seller; my fee is buyer-paid at closing. " +
       "Are you handling the lender side yourself, or do you already have help?";
-    var approvedText = "Hi " + current[0] + ", this is Yoni Kutler with Crisp Short Sales. I specialize in helping agents and homeowners " +
-      "with the short sale process and can handle the entire process for you like all the paperwork, phone calls, " +
-      "and coordination that will be required to obtain lender approval. There is no cost to the agent or homeowner " +
-      "for this service - so its completely free to you and your client and i have almost 20 years of experience " +
-      "doing nothing but short sales every single day - so im confident i can help you if youre interested. " +
-      "Do you have some time for a quick call to go over your listing and what we do?";
-    var addressedText = approvedText.replace("Crisp Short Sales.",
-      "Crisp Short Sales reaching out about the listing on " + String(current[4]).split(",")[0].trim() + ".");
+    var approved = initialOpenerCopies_(current);
+    var approvedText = approved.addressFree;
+    var addressedText = approved.full;
     // Preserve frozen address-free copy and the same exact internal property binding.
     var approvedWithProperty = (replyText === normalizeWhitespace_(approvedText) ||
-      replyText === normalizeWhitespace_(addressedText)) &&
+      replyText === normalizeWhitespace_(addressedText) ||
+      (metadata.opener_comparison && metadata.opener_comparison.assigned_arm === "medium" && replyText === approved.medium)) &&
       normalizeWhitespace_(String(metadata.listing_address || "")) === normalizeWhitespace_(String(current[4]));
     if (replyText !== normalizeWhitespace_(expectedText) && !approvedWithProperty) {
       return fail("Initial SMS opener does not exactly match the current agent and property");
@@ -708,6 +871,7 @@ function enqueueInitialSmsV13_(body, webhookRequestId) {
     mark_codex_verified: body.mark_codex_verified !== false
   };
   if (body.listing_address !== undefined) identity.listing_address = normalizeWhitespace_(String(body.listing_address || ""));
+  if (body.opener_comparison) identity.opener_comparison = body.opener_comparison;
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(5000)) {
     return { ok: false, queued: false, retryable: true, error: "Initial SMS outbox is temporarily busy" };
@@ -718,6 +882,12 @@ function enqueueInitialSmsV13_(body, webhookRequestId) {
       : [];
     for (var i = rows.length - 1; i >= 0; i--) {
       if (String(rows[i][3] || "") !== messageId) continue;
+      var seenInitial = parseInitialSmsIdentityV27_(rows[i]);
+      if ((identity.opener_comparison || (seenInitial && seenInitial.opener_comparison)) &&
+          (!seenInitial || seenInitial.stable_id !== identity.stable_id || normalizePhone_(rows[i][4]) !== phone ||
+           String(rows[i][5] || "") !== replyText)) {
+        return { ok: false, queued: false, error: "Initial opener request identity changed" };
+      }
       var existingStatus = String(rows[i][1] || "");
       if (["queued", "claimed", "send_started", "sent"].indexOf(existingStatus) !== -1) {
         return {
@@ -731,6 +901,21 @@ function enqueueInitialSmsV13_(body, webhookRequestId) {
         };
       }
     }
+    if (identity.opener_comparison || isMediumInitialOpener_(replyText)) {
+      var draft = [new Date(), "queued", requestId, messageId, phone, replyText, "__initial_outreach__:" + JSON.stringify(identity)];
+      draft[17] = crmRow;
+      var hold = initialOpenerHold_(draft, true);
+      if (hold) return { ok: false, queued: false, error: hold };
+    }
+    // Reconciliation must not swap arms or create a second attempt across a
+    // rollout boundary, even if the previous request has an uncertain outcome.
+    if (rows.some(function(entry) {
+      var samePhone = normalizePhone_(entry[4]) === phone;
+      if (samePhone && identity.opener_comparison) return true;
+      if (!samePhone && (!identity.opener_comparison || String(entry[6]).indexOf(identity.stable_id) < 0)) return false;
+      var prior = parseInitialSmsIdentityV27_(entry);
+      return !!(prior && (samePhone ? prior.opener_comparison : prior.stable_id === identity.stable_id));
+    })) return { ok: false, queued: false, error: "Initial opener has a prior attempt to reconcile" };
     var frozen = freezeInitialSmsIdentityV22_(identity, phone, replyText, messageId, requestId, rows);
     if (!frozen.ok) return frozen;
     var leadState = "";
@@ -2252,6 +2437,7 @@ function enqueueIncomingSmsV10_(body, webhookRequestId) {
         message_id: messageId
       });
     } catch (_) {}
+    scheduleAvailableNowWakeV1_(queueId, message, receivedAt);
     ensureSmsOutboxTriggersBestEffortV14_();
     return buildQueuedSmsInboundResponse_(queueId, messageId);
   }
@@ -2313,8 +2499,73 @@ function enqueueIncomingSmsV10_(body, webhookRequestId) {
   // Trigger maintenance is intentionally after the durable append. A trigger
   // quota, authorization issue, or slow ScriptApp call can no longer prevent
   // the inbound message from reaching the queue.
+  scheduleAvailableNowWakeV1_(queueId, message, receivedAt);
   ensureSmsOutboxTriggersBestEffortV14_();
   return buildQueuedSmsInboundResponse_(queueId, messageId);
+}
+
+// The ordinary minutely queue processor is always the fallback. One transient
+// wake may claim exactly one new queue ID, never work ahead of a pending turn
+// for the same phone. No change to the 20-second burst or the SMS send path.
+function scheduleAvailableNowWakeV1_(queueId, text, receivedAt) {
+  if (typeof availableNowSignalV1_ !== "function" || !queueId) return;
+  try {
+    var signal = availableNowSignalV1_(text);
+    var age = Date.now() - availableNowReceivedAtV1_(receivedAt);
+    if (!signal || !isFinite(age) || age < 0 || age >= signal.minutes * 60000) return;
+    var lock = LockService.getScriptLock();
+    if (!lock.tryLock(1000)) return;
+    try {
+      var props = PropertiesService.getScriptProperties();
+      var key = "SMS_AVAILABLE_NOW_WAKE_V1";
+      var prior = JSON.parse(props.getProperty(key) || "[]");
+      var pending = (Array.isArray(prior) ? prior : [prior]).filter(function(item) {
+        return item.uid && item.queue && Date.now() - item.created < 120000;
+      });
+      if (pending.length >= 3 || pending.some(function(item) { return item.queue === queueId; })) return;
+      var active = ScriptApp.getProjectTriggers();
+      if (active.length >= 19) return; // Keep capacity for regular maintenance.
+      var trigger = ScriptApp.newTrigger("wakeAvailableNowInboundV1_").timeBased().after(21000).create();
+      pending.push({uid: String(trigger.getUniqueId()), queue: queueId, created: Date.now()});
+      props.setProperty(key, JSON.stringify(pending));
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (_) {
+    console.log("SMS_PRIORITY_WAKE_FALLBACK");
+  }
+}
+
+function wakeAvailableNowInboundV1_(event) {
+  var uid = String(event && event.triggerUid || "");
+  if (!uid) return;
+  try {
+    var lock = LockService.getScriptLock();
+    if (!lock.tryLock(3000)) return;
+    try {
+      var key = "SMS_AVAILABLE_NOW_WAKE_V1";
+      var props = PropertiesService.getScriptProperties();
+      var raw = JSON.parse(props.getProperty(key) || "[]");
+      var leases = Array.isArray(raw) ? raw : [raw];
+      var pending = leases.find(function(item) { return item.uid === uid; });
+      if (!pending || !pending.queue) return;
+      var remaining = leases.filter(function(item) { return item.uid !== uid && Date.now() - item.created < 120000; });
+      if (remaining.length) props.setProperty(key, JSON.stringify(remaining));
+      else props.deleteProperty(key);
+      if (Date.now() - pending.created > 120000) return;
+    } finally {
+      lock.releaseLock();
+    }
+    return runSmsInboundQueueV1_(pending.queue);
+  } finally {
+    // Never remove a recurring trigger or another event's wake-up.
+    try {
+      ScriptApp.getProjectTriggers().forEach(function(trigger) {
+        if (trigger.getHandlerFunction() === "wakeAvailableNowInboundV1_" &&
+            String(trigger.getUniqueId()) === uid) ScriptApp.deleteTrigger(trigger);
+      });
+    } catch (_) {}
+  }
 }
 
 function ensureSmsOutboxTriggersBestEffortV14_() {
@@ -2377,11 +2628,15 @@ function buildSmsInboundContentFingerprint_(phone, message) {
 }
 
 function processSmsInboundQueue_() {
+  return runSmsInboundQueueV1_("");
+}
+
+function runSmsInboundQueueV1_(priorityQueueId) {
   if (typeof smsMigrationActiveV1_ === "function" && smsMigrationActiveV1_()) return { ok: true, maintenance: true, processed: 0 };
   var started = Date.now();
   var processed = 0;
-  while (processed < 4 && Date.now() - started < 4.5 * 60 * 1000) {
-    var claim = claimQueuedSmsInbound_();
+  while (processed < (priorityQueueId ? 1 : 4) && Date.now() - started < 4.5 * 60 * 1000) {
+    var claim = priorityQueueId ? claimSmsInboundForWakeV1_(priorityQueueId) : claimQueuedSmsInbound_();
     if (!claim) break;
     try {
       var sourceMute = ownerMutedSmsResponseV28_(claim.phone);
@@ -2402,7 +2657,7 @@ function processSmsInboundQueue_() {
           received_at: claim.received_at,
           message_id: claim.message_id,
           recovery_retry: claim.attempts > 1
-        });
+        }, claim.created_at_ms);
         normalized = normalizeTaskerPayload_(smsResult);
         normalized.request_id = outboxRequestId;
         normalized.message_id = claim.message_id;
@@ -2597,6 +2852,10 @@ function coalesceSmsInboundFragmentTextsV10_(fragmentTexts) {
 }
 
 function claimQueuedSmsInbound_() {
+  return claimSmsInboundForWakeV1_("");
+}
+
+function claimSmsInboundForWakeV1_(priorityQueueId) {
   var ss = getSmsSpreadsheet_();
   var sheet = ss.getSheetByName("sms_inbound_queue");
   if (!sheet || sheet.getLastRow() < 2) return null;
@@ -2619,6 +2878,15 @@ function claimQueuedSmsInbound_() {
       if (status !== "queued" && !(status === "processing" && (!leaseUntil || leaseUntil < now))) continue;
       var createdAt = new Date(rows[i][0]).getTime();
       var phone = normalizePhone_(rows[i][5]);
+      if (priorityQueueId) {
+        if (String(rows[i][2] || "") !== priorityQueueId) continue;
+        if (status !== "queued" || Number(rows[i][8] || 0) !== 0 || !createdAt || now - createdAt > 120000 ||
+            !availableNowSignalV1_(displayRows[i][6]) || rows.some(function(row, index) {
+              if (index === i) return false;
+              return String(row[2]) === priorityQueueId || (normalizePhone_(row[5]) === phone &&
+                (index > i || row[1] === "processing" || row[1] === "queued"));
+            })) return null;
+      }
       var fragmentIndexes = [i];
       var newestCreatedAt = createdAt;
       var previousFragmentAt = createdAt;
@@ -2682,6 +2950,7 @@ function claimQueuedSmsInbound_() {
       return {
         row: sheetRow,
         queue_id: String(rows[selectedIndex][2] || ""),
+        created_at_ms: new Date(rows[selectedIndex][0]).getTime(),
         message_id: String(rows[selectedIndex][4] || ""),
         phone: normalizePhone_(rows[selectedIndex][5]),
         message: combinedMessage,
@@ -3646,6 +3915,8 @@ function shouldCarryOutstandingSpecificFeeReplyV15_(replyText, originalInboundTe
 function getPendingSmsStaleReason_(outboxRow, decisionCapture, lockedPendingRows) {
   var sourceMuteReason = ownerSmsSourceMuteReasonV28_(outboxRow && outboxRow[4]);
   if (sourceMuteReason) return sourceMuteReason;
+  var initialHold = initialOpenerHold_(outboxRow);
+  if (initialHold) return initialHold;
   if (isOwnerVideoProbeRowV20_(outboxRow)) return ownerVideoProbeStaleReasonV20_(outboxRow, false);
   var phone = normalizePhone_(outboxRow[4]);
   var transportText = normalizeWhitespace_(String(outboxRow[6] || ""));
@@ -4761,5 +5032,43 @@ function ensureSmsSheetHeaders_(sheet, headers) {
   var existing = sheet.getRange(1, 1, 1, headers.length).getValues()[0];
   if (existing.join("|") !== headers.join("|")) {
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+  }
+}
+
+// Optional owner-only push. Configure a verified single-owner Pushover user,
+// a dedicated application token and explicit device names in Script Properties.
+// The mail claim owns deduplication. Do not repeat a request on an ambiguous result.
+function notifyAvailableNowOwnerV1_(event) {
+  var props = PropertiesService.getScriptProperties();
+  var read = function(name) { return String(props.getProperty("CRISP_NOW_" + name) || "").trim(); };
+  var report = function(stage) { recordAvailableNowTimingV1_(event, stage); return stage; };
+  if (read("PUSH_ENABLED") !== "true") return report("device_disabled");
+  var token = read("PUSH_TOKEN"), user = read("PUSH_USER"), devices = read("PUSH_DEVICES");
+  if (!/^[a-zA-Z0-9]{30}$/.test(token) || !/^[a-zA-Z0-9]{30}$/.test(user) ||
+      !/^[a-zA-Z0-9_-]{1,25}(,[a-zA-Z0-9_-]{1,25})?$/.test(devices)) {
+    return report("device_unconfigured");
+  }
+  var start = Date.parse(event.received_at), end = Date.parse(event.expires_at);
+  var now = Date.now(), ttl = Math.floor((end - now) / 1000);
+  if (!/^[a-f0-9]{32}$/.test(event.event_key) || !isFinite(start) || !isFinite(ttl) ||
+      start > now || ttl < 2 || end - start > 99 * 60000) return report("device_stale");
+  // No listing, name, phone, message, identifiers or seller data leave the owner systems.
+  // Priority 1 supports iOS Critical Alerts when locally enabled and respects expiry.
+  var params = {
+    token: token, user: user, device: devices, title: "Crisp • Available now",
+    message: "An agent is ready to talk. Check the newest reply and contact preference in your priority email.",
+    url: "https://mail.google.com/mail/u/0/#search/newer_than%3A1d+subject%3A%22AVAILABLE+NOW%22",
+    url_title: "Find priority email", priority: 1, ttl: ttl, sound: "persistent"
+  };
+  try {
+    report("device_requested");
+    var response = UrlFetchApp.fetch("https://api.pushover.net/1/messages.json", {
+      method: "post", payload: params, followRedirects: false, muteHttpExceptions: true
+    });
+    if (response.getResponseCode() !== 200) return report("device_rejected");
+    var result = JSON.parse(response.getContentText());
+    return report(result.status === 1 && result.request ? "device_provider_accepted" : "device_unknown");
+  } catch (_) {
+    return report("device_unknown");
   }
 }

@@ -456,7 +456,7 @@ function validateToken_(token) {
   }
 }
 
-function handleIncomingSms_(body) {
+function handleIncomingSms_(body, queueCreatedMs) {
   const phone = normalizePhone_(body && body.phone || "");
   const lease = acquireSmsConversationLease_(phone);
   if (!lease.ok) {
@@ -467,7 +467,7 @@ function handleIncomingSms_(body) {
   }
 
   try {
-    return handleIncomingSmsCore_(body);
+    return handleIncomingSmsCore_(body, queueCreatedMs);
   } finally {
     releaseSmsConversationLease_(lease);
   }
@@ -532,7 +532,7 @@ function releaseSmsConversationLease_(lease) {
   }
 }
 
-function handleIncomingSmsCore_(body) {
+function handleIncomingSmsCore_(body, queueCreatedMs) {
   const sourceMute = ownerMutedSmsResponseV28_(body && body.phone);
   if (sourceMute) return sourceMute;
   const phoneRaw = String(body.phone || "").trim();
@@ -1025,6 +1025,11 @@ function handleIncomingSmsCore_(body) {
       reason: "Agent requested Spanish communication; English response provided"
     };
   }
+  const priorityNow = availableNowEventV1_(currentRowObj, body, inboundText);
+  // This argument comes only from the durable claim, never the SMS payload.
+  if (priorityNow && Number.isFinite(queueCreatedMs) && queueCreatedMs > 0) {
+    priorityNow.queue_created_at = new Date(queueCreatedMs).toISOString();
+  }
   if (isPostHandoffCallbackUpdate_(currentRowObj, inboundText)) {
     const ambiguousTimeOnly = isAmbiguousTimeOnlyCallbackUpdate_(inboundText);
     const existingCallback = String(currentRowObj[HEADERS.callback_requested] || "").toLowerCase() === "yes" ||
@@ -1035,10 +1040,11 @@ function handleIncomingSmsCore_(body) {
     const changed = normalizeCallbackTime_(callbackTime) !== priorCallbackTime;
     const preservedLeadStatus = String(currentRowObj[HEADERS.mailshake_status] || "Y");
 
-    if (changed && (existingCallback || isSubstantivePostHandoffUpdate_(inboundText))) {
+    if (priorityNow || (changed && (existingCallback || isSubstantivePostHandoffUpdate_(inboundText)))) {
       const history = getHistoryArray_(currentRowObj[HEADERS.history_json]);
       sendHandoffEmail_({
         handoff_type: ambiguousTimeOnly ? "HUMAN HANDOFF UPDATE" : (existingCallback ? "CALLBACK UPDATE" : "HUMAN HANDOFF UPDATE"),
+        priority_now: priorityNow,
         agent_name: currentRowObj[HEADERS.agent_name] || "",
         last_name: currentRowObj[HEADERS.last_name] || "",
         initial_text: currentRowObj[HEADERS.initial_text_sent] || "",
@@ -1153,10 +1159,11 @@ function handleIncomingSmsCore_(body) {
     String(currentRowObj[HEADERS.ai_state] || "").toLowerCase() !== "done" &&
     !isPriorOptOutConversation_(currentRowObj);
   if (humanOverride || mediaHandoffUpdate) {
-    if (mediaHandoffUpdate || isSubstantivePostHandoffUpdate_(inboundText)) {
+    if (priorityNow || mediaHandoffUpdate || isSubstantivePostHandoffUpdate_(inboundText)) {
       const history = getHistoryArray_(currentRowObj[HEADERS.history_json]);
       sendHandoffEmail_({
         handoff_type: "HUMAN HANDOFF UPDATE",
+        priority_now: priorityNow,
         agent_name: currentRowObj[HEADERS.agent_name] || "",
         last_name: currentRowObj[HEADERS.last_name] || "",
         initial_text: currentRowObj[HEADERS.initial_text_sent] || "",
@@ -1700,6 +1707,7 @@ function handleIncomingSmsCore_(body) {
       const history = getHistoryArray_(currentRowObj[HEADERS.history_json]);
       sendHandoffEmail_({
         handoff_type: decision.handoff_type || ruleResult.handoff_type || (decision.needs_review ? "NEEDS REVIEW" : "MANUAL FOLLOW-UP"),
+        priority_now: priorityNow,
         agent_name: currentRowObj[HEADERS.agent_name] || "",
         last_name: currentRowObj[HEADERS.last_name] || "",
         initial_text: currentRowObj[HEADERS.initial_text_sent] || "",
@@ -1755,11 +1763,14 @@ function handleIncomingSmsCore_(body) {
     };
   }
 
-  if (isImmediateCallSignal_(inboundText)) {
+  // Cover exact live windows missed by the old classifier without creating a
+  // new automatic reply or changing any of the preceding consent decisions.
+  if (isImmediateCallSignal_(inboundText) || priorityNow) {
     const history = getHistoryArray_(currentRowObj[HEADERS.history_json]);
 
     sendHandoffEmail_({
       handoff_type: "CALL NOW",
+      priority_now: priorityNow,
       agent_name: currentRowObj[HEADERS.agent_name] || "",
       last_name: currentRowObj[HEADERS.last_name] || "",
       initial_text: currentRowObj[HEADERS.initial_text_sent] || "",
@@ -2447,6 +2458,8 @@ function isInitialFeeReplyText_(text) {
 function isSpecificFeeReplyText_(text) {
   const t = normalizeLanguageSignalText_(text);
   if (t.indexOf(normalizeLanguageSignalText_(buildSpecificFeeReply_())) !== -1) return true;
+  // Older delivered replies used "closes" without "closing".
+  if (t.indexOf(normalizeLanguageSignalText_("I charge a flat fee of $5000 to the buyer, paid only if/when the deal closes.")) !== -1) return true;
   // Listing numbers in the opener are not a quoted service fee.
   if (/\bthis is yoni kutler with crisp short sales\b/.test(t) && /\bare you handling\b/.test(t)) return false;
   const compact = t.replace(/[^a-z0-9]/g, "");
@@ -2465,7 +2478,7 @@ function isExplicitFeeAmountQuestion_(text) {
 }
 
 function buildSpecificFeeReply_() {
-  return "Like i said, no cost at all to you or your client. I charge a flat fee of $5000 to the buyer, paid only if/when the deal closes. The most important thing is to disclose this cost to them in the listing - and then they can account for it in their offer price. Buyers are willing to pay for the service if they know its no extra money out of pocket and will help ensure approval.";
+  return "You and the seller pay nothing, and your commission stays yours. The key is disclosing the fee up front so buyers can factor it into their offer. It’s a flat $5,000 paid by the buyer at closing, only if the sale closes.";
 }
 
 const SMS_FILE_DISCOVERY = {
@@ -7428,6 +7441,58 @@ function joinUniqueNameTokens_(parts) {
   return tokens.join(" ");
 }
 
+// Only a whole, unambiguous present-tense SMS is eligible. In particular,
+// "yes", "call me", a future request and a modified/negated sentence do not
+// become priority just because the broader callback classifier says call_now.
+function availableNowSignalV1_(text) {
+  const t = normalizeWhitespace_(String(text || "").toLowerCase().replace(/’/g, "'"))
+    .replace(/[.!?]+$/, "").replace(/^(?:yes|sure|ok|okay|yeah|yep)[,!. ]+/, "")
+    .replace(/[, ]+(?:thanks|please|thank you)$/, "");
+  const call = /^(?:(?:(?:can|could|would|will) you|you can|feel free to) )?(?:please )?(?:(?:call|phone|ring)(?: me)?|give me a call) (?:right )?now$/.test(t);
+  const talk = /^(?:i can|we can|can we|let's) (?:talk|speak|chat) (?:right )?now$/.test(t);
+  const ready = /^(?:(?:i'?m|i am) )?(?:free|available)(?: (?:to talk|for a call))? (?:right )?now(?: (?:to talk|for a call))?$/.test(t) ||
+    /^(?:right )?now(?: works(?: for me)?| is good(?: for me)?)?$/.test(t);
+  const span = t.match(/^(?:(?:(?:i'?m|i am) )?(?:free|available)(?: (?:right )?now)? for (?:the )?(?:next )?|i have (?:the next )?)([1-9]\d?) (?:minutes?|mins?)(?: (?:right now|now|to talk|for a call))?$/);
+  if (!call && !talk && !ready && !span) return null;
+  return { direct_call: call || talk, minutes: span ? Number(span[1]) : 10 };
+}
+
+function availableNowReceivedAtV1_(raw) {
+  const text = String(raw || "").trim();
+  if (/^\d{13}$/.test(text)) return Number(text);
+  if (/^\d{10}$/.test(text)) return Number(text) * 1000;
+  if (/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d\d:\d\d)$/i.test(text)) return Date.parse(text);
+  // Tasker can supply the phone's local DATE TIME values instead of ISO.
+  if (/^\d{1,2}-\d{1,2}-\d{2} \d{1,2}\.\d{2}$/.test(text)) {
+    try { return Utilities.parseDate(text, "America/New_York", "M-d-yy H.mm").getTime(); } catch (_) {}
+  }
+  return NaN;
+}
+
+function availableNowEventV1_(row, body, text) {
+  const signal = availableNowSignalV1_(text);
+  if (!signal || !body.message_id || !body.received_at ||
+      String(row[HEADERS.last_message_id] || "") !== String(body.message_id) ||
+      normalizePhone_(row[HEADERS.phone]) !== normalizePhone_(body.phone) ||
+      !/^[0-9]{10}$/.test(normalizePhone_(body.phone)) ||
+      !String(row[HEADERS.agent_name] || "").trim() || !String(row[HEADERS.listing_address] || "").trim() ||
+      isClosedMarketingConversation_(row) || isPriorOptOutConversation_(row) ||
+      /\b(?:do not call|don['’]?t call|email only|text only|opt[- ]?out)\b/i.test(
+        String(row[HEADERS.response_status] || "") + " " + String(row[HEADERS.conversation_summary] || ""))) return null;
+  const invitation = String(row[HEADERS.last_outbound_text] || "");
+  if (!signal.direct_call && !/\b(?:call|talk|speak|chat)\b/i.test(invitation) &&
+      String(row[HEADERS.callback_requested] || "").toLowerCase() !== "yes") return null;
+  const received = availableNowReceivedAtV1_(body.received_at);
+  const expires = received + signal.minutes * 60000;
+  if (!isFinite(received) || received > Date.now() || expires <= Date.now()) return null;
+  const handsetMinute = /^\d{1,2}-\d{1,2}-\d{2} \d{1,2}\.\d{2}$/.test(String(body.received_at).trim());
+  return {received_at: new Date(received).toISOString(), expires_at: new Date(expires).toISOString(),
+    handset_minute_only: handsetMinute,
+    message_id: String(body.message_id), source_phone: normalizePhone_(body.phone),
+    agent_name: String(row[HEADERS.agent_name]), listing_address: String(row[HEADERS.listing_address]),
+    last_message: text};
+}
+
 function sendHandoffEmail_(data) {
   const sourceMute = ownerMutedSmsResponseV28_(data && data.phone);
   if (sourceMute) return sourceMute;
@@ -7505,6 +7570,27 @@ ${historyText}
     source_phone: normalizePhone_(data.phone),
     event_key: eventKey
   };
+  if (data.priority_now && !isTransportWarning && !isComplianceLegalNotice && !isDeferredHotLead &&
+      !isRepeatedAnswerReview && data.priority_now.last_message === data.last_message) {
+    // Use the original inbound identity across initial and post-handoff paths.
+    const event = data.priority_now;
+    const identity = ["available-now-v1", event.source_phone, event.message_id].join("|");
+    event.event_key = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, identity)
+      .map(value => (value + 256).toString(16).slice(-2)).join("").slice(0, 32);
+    payload.event_key = event.event_key;
+    payload.priority_now = event;
+    payload.subject = "AVAILABLE NOW - " + fullName;
+    const eastern = stamp => Utilities.formatDate(new Date(stamp), "America/New_York", "MMM d, h:mm:ss a z");
+    payload.body = [
+      "Check the latest reply before calling " + formattedPhone + ".",
+      "“" + event.last_message + "”",
+      "Received " + eastern(event.received_at) + " · Priority ends " + eastern(event.expires_at),
+      formattedAddress,
+      "",
+      body.slice(actionLine.length).trim()
+    ].join("\n");
+    return queueHandoffEmailV11_(payload);
+  }
   if (rawHandoffType === "HUMAN HANDOFF UPDATE") {
     payload.coalesce_key = normalizePhone_(data.phone) || String(data.email || fullName).trim().toLowerCase();
     if (data.media_placeholder) payload.media_placeholder = true;
