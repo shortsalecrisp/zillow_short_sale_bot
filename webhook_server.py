@@ -7064,6 +7064,9 @@ def _sms_is_scheduled_callback(value: Any) -> bool:
     ) or re.search(
         r"\b(?:talk|speak|chat)\s+(?:with|to)\s+(?:(?:the|a|my|our)\s+)?(?:lender|bank|client|seller|buyer)\b",
         text,
+    ) or re.search(
+        r"\b(?:connect|meet)\s+(?:with|to)\s+(?:(?:the|a|my|our)\s+)?(?:lender|bank|client|seller|buyer)\b",
+        text,
     ):
         return False
 
@@ -7078,6 +7081,8 @@ def _sms_is_scheduled_callback(value: Any) -> bool:
         r"\b(?:i|we)\s+can\s+(?:talk|speak|chat)\b",
         r"\b(?:i['’]?m|i am|we['’]?re|we are)\s+up for (?:a )?(?:call|chat)\b",
         r"\bset\s+up\s+(?:a\s+)?time\s+(?:for\s+us\s+)?to\s+(?:talk|speak|chat)\b",
+        r"\b(?:let['’]?s|lets|can\s+we|could\s+we|we\s+can)\s+(?:connect|meet)\s+"
+        r"(?:via|on|by)\s+(?:a\s+)?(?:zoom|video)(?:\s+(?:call|meeting))?\b",
     ]
     return any(re.search(pattern, text) for pattern in patterns)
 
