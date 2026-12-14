@@ -4,6 +4,20 @@ Current production script revision is r37. The owner ended the 50/50 experiment 
 and selected v4 Turbo for all new conversations. This is an owner decision, not a proven
 statistical winner. Earlier releases and the closed comparison remain historical and are never pooled.
 
+## December 14: Carrier-confirmed pre-answer receipt recovery
+
+ElevenLabs can retain `initiated` with a SIP `busy` result after Telnyx has
+already ended the exact outbound leg with SIP 603. Existing receipt maintenance
+checks the matching Telnyx SIP record for stale attempts before evaluating the
+unchanged missing-receipt circuit. It closes the attempt only when the provider,
+current lead, SIP leg and carrier terminal evidence agree: no answer, no
+connection, zero billed and connected seconds. The original sent timestamp
+and history remain, with a distinct carrier receipt and nonretryable result.
+No carrier match, competing evidence or pending inbound change leaves the
+safeguard in place. Rows 7498 and 7523 additionally retain exact-phone owner
+no-redial markers. The authenticated GET `/voice-queue/final-receipts/status`
+reads the actual circuit from the sheet without running the queue.
+
 ## December 11: R37 accepted live-transfer owner alerts
 
 Final outbound receipts with a clear yes to the completed live-transfer offer

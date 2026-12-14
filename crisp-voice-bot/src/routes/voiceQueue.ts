@@ -1,11 +1,20 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { config } from "../lib/config";
-import { processVoiceQueue } from "../lib/voiceQueue";
+import { processVoiceQueue, readFinalReceiptCircuit } from "../lib/voiceQueue";
 import { getProviderCircuitStatus, resetProviderCircuit } from "../lib/providerCircuitBreaker";
 import { reconcileCorrectedVoicePhone } from "../lib/voiceCorrectedPhoneRelease";
 import { reconcileReviewedVoiceIdentity } from "../lib/voiceReviewedIdentity";
 
 const router = Router();
+
+router.get("/final-receipts/status", async (req: Request, res: Response, next: NextFunction) => {
+  const token = config.googleAppsScript.token;
+  if (!token || req.header("X-Crisp-Token")?.trim() !== token) {
+    res.status(401).json({ ok: false, error: "unauthorized" }); return;
+  }
+  try { res.json({ ok: true, finalReceiptCircuit: await readFinalReceiptCircuit() }); }
+  catch (error) { next(error); }
+});
 
 router.post("/reconcile-reviewed-identity", async (req: Request, res: Response, next: NextFunction) => {
   const token = config.googleAppsScript.token;

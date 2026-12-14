@@ -19,18 +19,20 @@ import { getGoogleSheetsClient } from "./googleSheets";
 import { logger } from "./logger";
 import { processPostCallOutcomeFromConversationId } from "./elevenLabsPostCall";
 import { updateVoiceLeadRow } from "./updateVoiceLeadRow";
-import { getPendingVoiceOutcomeRecoveries, isMatchingTerminalVoiceReceipt, voiceOutcomeRecoveryBlockReason, voiceReconciliationStateHash } from "./voiceOutcomeRecovery";
+import { getPendingVoiceOutcomeRecoveries, isMatchingTerminalVoiceReceipt, voiceOutcomeRecoveryBlockReason, voiceReconciliationStateHash, type VoiceOutcomeRecoveryProof } from "./voiceOutcomeRecovery";
 import { nextTransportRecoverySlot, transportFailureKind, VOICE_START_RESOLUTION_MARKER } from "./voiceTransportRecovery";
 import { formatVoiceAttemptIdentity, getVoicePhoneAttemptIdentity } from "./voicePhoneIdentity";
 import { finalUnansweredPreservationReason } from "./voiceFinalUnanswered";
 import { currentPhoneVoiceRow } from "./voicePhoneEpisode";
-import { isVoiceAutomatedCallCancelled } from "./voiceAutomatedCallCancellation";
+import { formatVoiceAutomatedCallCancellation, isVoiceAutomatedCallCancelled } from "./voiceAutomatedCallCancellation";
+import { CARRIER_DECLINED_NO_REDIAL, CARRIER_RECEIPT_MARKER, fetchVerifiedCarrierDecline } from "./voiceCarrierReceipt";
 import { voiceListingAddressBlockReason } from "./voiceListingAddress";
 import { getOutboundCallPause } from "./outboundCallPause";
 import { ensureProviderCircuitAlert } from "./providerCircuitAlert";
 import { ensureProviderStartFailureAlert } from "./providerStartFailureAlert";
 import { getProviderCircuitStatus } from "./providerCircuitBreaker";
 import {
+  FINAL_RECEIPT_STALE_AFTER_MINUTES,
   ensureFinalReceiptCircuitAlert,
   evaluateFinalReceiptCircuit,
   getInboundQuietGate,
@@ -373,6 +375,11 @@ async function getVoiceBotRows(sheets: sheets_v4.Sheets): Promise<Array<{ rowNum
     rowNumber: index + 2,
     values: row,
   }));
+}
+
+export async function readFinalReceiptCircuit() {
+  const rows = await getVoiceBotRows(await getGoogleSheetsClient());
+  return evaluateFinalReceiptCircuit(rows, new Date(), config.voiceQueue.finalReceiptMonitorStartedAt);
 }
 
 async function getVoiceBotRowByNumber(sheets: sheets_v4.Sheets, rowNumber: number): Promise<unknown[]> {
@@ -1201,6 +1208,39 @@ async function postStartCall(candidate: VoiceQueueCandidate): Promise<unknown> {
 
 const finalReceiptRecoveryChecks = new Map<string, number>();
 
+export function planCarrierDeclineCloseout(
+  rowNumber: number, current: unknown[], proof: VoiceOutcomeRecoveryProof, conversationId: string,
+  carrier: NonNullable<Awaited<ReturnType<typeof fetchVerifiedCarrierDecline>>>, now: Date,
+): SheetCellWrite[] {
+  const attempt = proof.callAttemptNumber;
+  const index = attempt === 1 ? 32 : 39;
+  const identity = getVoicePhoneAttemptIdentity(current);
+  if (identity.reviewReason || identity.unknownAttempts || identity.currentPhone !== proof.phone ||
+      current.slice(0, 2).map(normalizeString).filter(Boolean).join(" ") !== proof.fullName ||
+      buildVoiceBotListingAddress(current) !== proof.listingAddress ||
+      parseVoiceBotDate(current[index])?.toISOString() !== proof.sentAt ||
+      normalizeString(current[index + 1]) !== proof.previousResult ||
+      !["", "call_start_reconciled"].includes(proof.previousResult) ||
+      (attempt === 1 && parseVoiceBotDate(current[39]))) return [];
+  const mark = `${CARRIER_RECEIPT_MARKER} ${JSON.stringify({ conversationId,
+    callAttemptNumber: attempt, phone: proof.phone, ...carrier, outcome: CARRIER_DECLINED_NO_REDIAL, recordedAt: now.toISOString() })}`;
+  const exactOwnerNoRedial = (rowNumber === 7498 && conversationId === "conv_8201m9tne3smejva3pd321b539zz") ||
+    (rowNumber === 7523 && conversationId === "conv_4001m9v6p7jvfadrcyz7wntjv2yx");
+  const notes = exactOwnerNoRedial && !isVoiceAutomatedCallCancelled(rowNumber, current)
+    ? `${mark}\n${formatVoiceAutomatedCallCancellation({ rowNumber, phone: proof.phone, approvedAt: now.toISOString(),
+      reason: "Owner directed no redial after carrier receipt reconciliation" })}` : mark;
+  const writes = [
+    { columnNumber: index + 2, value: CARRIER_DECLINED_NO_REDIAL, label: "carrier_terminal_result" },
+    { columnNumber: VOICE_BOT_COL_VOICE_NOTES, value: appendVoiceNotesValue(current[41], notes), label: "carrier_terminal_receipt" },
+  ];
+  if (normalizeString(current[30]) === `voice_call_${attempt}_due` &&
+      ["", "no", "false", "0"].includes(normalizeMarker(current[37])) && !normalizeString(current[38])) {
+    writes.push(...[VOICE_BOT_COL_CALL_ELIGIBLE, VOICE_BOT_COL_CALL_TIME_BUCKET, VOICE_BOT_COL_CALL_SCHEDULED_FOR]
+      .map(columnNumber => ({ columnNumber, value: "", label: "retire_reconciled_cold_lane" })));
+  }
+  return writes;
+}
+
 async function reconcilePendingVoiceFinalReceipts(
   sheets: sheets_v4.Sheets, rows: Array<{ rowNumber: number; values: unknown[] }>, now: Date,
 ): Promise<boolean> {
@@ -1220,7 +1260,31 @@ async function reconcilePendingVoiceFinalReceipts(
     };
     try {
       const receipt = await reconcilePendingElevenLabsCallStart({ metadata, requestStartedAtUnixSecs: Date.parse(proof.sentAt) / 1000 });
-      if (!receipt || !isMatchingTerminalVoiceReceipt(receipt.conversation, rowNumber, proof, config.elevenLabs.agentId ?? "")) continue;
+      if (!receipt) continue;
+      if (!isMatchingTerminalVoiceReceipt(receipt.conversation, rowNumber, proof, config.elevenLabs.agentId ?? "")) {
+        if (now.getTime() - Date.parse(proof.sentAt) < FINAL_RECEIPT_STALE_AFTER_MINUTES * 60_000) continue;
+        const carrier = await fetchVerifiedCarrierDecline(receipt.conversation, receipt.conversationId, rowNumber, proof, now);
+        if (!carrier) continue;
+        const freshRows = await getVoiceBotRows(sheets);
+        if (freshRows.some(r => r.rowNumber !== rowNumber && normalizePhoneToE164(r.values[2]) === proof.phone) ||
+            (await getInboundQuietGate(sheets, proof.phone, new Date())).blocked) continue;
+        const current = await getVoiceBotRowByNumber(sheets, rowNumber);
+        const writes = planCarrierDeclineCloseout(rowNumber, current, proof, receipt.conversationId, carrier, now);
+        if (!writes.length) continue;
+        await writeCells(sheets, rowNumber, writes);
+        const verified = await getVoiceBotRowByNumber(sheets, rowNumber);
+        const writtenColumns = new Set(writes.map(w => w.columnNumber));
+        if (writes.some(w => normalizeString(verified[w.columnNumber - 1]) !== w.value.trim()) ||
+            Array.from({ length: VOICE_BOT_COL_VOICE_NOTES }, (_, i) => i).some(i =>
+              !writtenColumns.has(i + 1) && (verified[i] ?? "") !== (current[i] ?? ""))) {
+          throw new Error("Carrier terminal receipt readback mismatch");
+        }
+        changed = true;
+        logger.info("Stale ElevenLabs initiation closed by exact carrier decline; no redial", {
+          rowNumber, attempt: proof.callAttemptNumber, conversationId: receipt.conversationId, carrierRecordId: carrier.carrierRecordId,
+        });
+        continue;
+      }
       const done = await processPostCallOutcomeFromConversationId(receipt.conversationId, {
         requestQueueRefill: async () => {},
         postSheetUpdate: async payload => {
