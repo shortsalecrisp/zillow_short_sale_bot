@@ -1,9 +1,9 @@
-export const VOICE_CONVERSATION_POLICY_VERSION = "maya-v4-production-20261213-r38";
+export const VOICE_CONVERSATION_POLICY_VERSION = "maya-v4-production-20261213-r39";
 
-export const VOICE_OPENING_SCRIPT = "Hi, this is {{assistantName}} with Crisp Short Sales. We help with short-sale lender paperwork. Is {{streetAddress}} your listing?";
-export const VOICE_SHORT_LISTING_RECOVERY = "Is {{streetAddress}} your listing?";
-export const VOICE_NEW_LISTENER_RECOVERY = "Hi, {{assistantName}} with Crisp Short Sales. Is {{streetAddress}} your listing?";
-export const VOICE_NEEDS_QUESTION = "Would help with lender paperwork or calls be useful for this listing?";
+export const VOICE_OPENING_SCRIPT = "Hi, this is {{assistantName}}, the AI assistant at Crisp Short Sales. Are you the listing agent for {{streetAddress}}?";
+export const VOICE_SHORT_LISTING_RECOVERY = "Are you the listing agent for {{streetAddress}}?";
+export const VOICE_NEW_LISTENER_RECOVERY = VOICE_OPENING_SCRIPT;
+export const VOICE_NEEDS_QUESTION = "I work with Yoni Kutler, our short-sale negotiator. He handles the lender calls and paperwork at no cost to you or the seller. Would that help on this one?";
 export const VOICE_SCREENING_SCRIPT = "{{assistantName}} with Crisp Short Sales, about the short-sale listing at {{streetAddress}}.";
 export const VOICE_RETURN_NUMBER_SPOKEN = "four zero four, three zero zero, nine five two six";
 export const VOICE_CALLBACK_RECEIPT_ACK = "Thanks. I've received your callback request.";
@@ -12,8 +12,8 @@ export const OPENING_HANDOFF_POLICY = [
   "[CRISP_OPENING_HANDOFF_POLICY]",
   `Before any earlier screening/hold announcement or delivered identity, a live hello, name or readiness cue MUST get exactly: "${VOICE_OPENING_SCRIPT}" A matching name or repeated hello alone never permits a bare listing question. First-turn questions, contact preferences and live admins keep their direct-response paths.`,
   "A new clear yes to that single listing question confirms listing ownership only, not interest in help, a callback, or a live transfer.",
-  `If that new reply contains no question, correction, hearing issue or requested next step, say exactly: "${VOICE_NEEDS_QUESTION}" Then wait.`,
-  "A clear yes to that exact needs question is durable interest unless the caller later explicitly rejects help or opts out. Briefly explain what Crisp handles, then use the base prompt's single explicit live-Yoni-now offer and wait. Answer a caller's substantive question first and make the one offer only after that question is resolved.",
+  `On plain listing confirmation with no question, correction, hearing issue, refusal or requested next step, say exactly: "${VOICE_NEEDS_QUESTION}" Then wait.`,
+  "A clear yes to that exact needs question is durable interest unless the caller later explicitly rejects help or opts out. Offer Yoni once under the base prompt, without repeating the pitch. If the caller mentions trouble with the bank, use the problem-specific branch first. Answer a caller's substantive question first and make the one offer only after that question is resolved.",
   "Do not substitute a seller-package status question, an arbitrary qualification question, an earlier openerScript, or another introduction. Do not repeat a needs question already answered.",
   "Questions, corrections, repeated hello and hearing difficulties route to the main conversation for a short targeted reply before further qualification. Preserve every fact the same caller already confirmed. Repeat only the missed question or answer; never restart the listing check after it was answered. Answer the actual affiliation or purpose question; do not finish an interrupted pitch.",
   `After actual automated screening or hold, a new listener who has not heard your Maya/Crisp identity gets: "${VOICE_NEW_LISTENER_RECOVERY}" A matching name does not prove delivered identity. Only the same listener who already heard your identity gets "${VOICE_SHORT_LISTING_RECOVERY}" while listing ownership remains unconfirmed. After explicit listing confirmation, repair only the pending question. Never repeat the screener response or full introduction after screening.`,

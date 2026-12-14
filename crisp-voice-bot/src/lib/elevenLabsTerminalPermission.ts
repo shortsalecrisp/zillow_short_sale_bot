@@ -1,3 +1,4 @@
+import { MAYA_SERVICE_CHECK } from "./elevenLabsMayaTurns";
 import { createHash, randomUUID } from "node:crypto";
 import { looksLikeCallEndingRequest } from "./elevenLabsDoNotCall";
 import { isAutomatedMessageTakerConversation } from "./elevenLabsRecordingState";
@@ -76,7 +77,7 @@ function hasContactActionContext(entries: HistoryEntry[]): boolean {
   // A bare cancellation can refer to a prior request, even after a receipt or
   // timing-only question. Ignore later model claims about what the caller meant.
   return entries.slice(0, latestUserIndex).some((entry) =>
-    /\b(?:callback|call (?:me |you |us |him |yoni )?back|(?:call|contact|text|message) (?:me|us|him|her)|e-?mail|send (?:you |me )?(?:the )?information|transfer|patching|join (?:this|the) call|(?:bring|get) yoni|try (?:him|yoni)|see if (?:he|yoni).{0,60}available)\b/
+    /\b(?:callback|call (?:me |you |us |him |yoni )?back|(?:call|contact|text|message) (?:me|us|him|her)|e-?mail|send (?:you |me )?(?:the )?information|transfer|patching|join us now|join (?:this|the) call|(?:bring|get) yoni|try (?:him|yoni)|see if (?:he|yoni).{0,60}available)\b/
       .test(normalize(entry.message ?? "")));
 }
 
@@ -122,7 +123,7 @@ function declinesOnlyOfferedAction(entries: HistoryEntry[], latest: string): boo
   const precedingAgent = reversed.slice(latestUserIndex + 1).find((entry) => entry.role === "agent" && entry.message?.trim());
   const offered = normalize(precedingAgent?.message ?? "");
   return /\b(?:would you like|do you want|want me to|shall i|should i|can i|would you prefer)\b/.test(offered)
-    && /\b(?:transfer|callback|call back|email|send (?:you )?(?:the )?information|bring yoni|(?:yoni|him|a person) (?:on|onto|to join) (?:this|the) call)\b/.test(offered);
+    && /\b(?:transfer|join us now|callback|call back|email|send (?:you )?(?:the )?information|bring yoni|(?:yoni|him|a person) (?:on|onto|to join) (?:this|the) call)\b/.test(offered);
 }
 
 function hasPendingQuestionOrCorrection(text: string): boolean {
@@ -158,7 +159,7 @@ function isServiceDeclined(text: string): boolean {
 }
 
 function currentContextualServiceRefusal(entries: HistoryEntry[]): boolean {
-  const offered=entries.some(e=>e.role==="agent"&&/\bwould help with lender paperwork or calls be useful\b/i.test(e.message??""));
+  const offered=entries.some(e=>e.role==="agent"&&(MAYA_SERVICE_CHECK.test(e.message??"")||/\bwould help with lender paperwork or calls be useful\b/i.test(e.message??"")));
   if(!offered)return false;
   let index=entries.length-1;
   while(index>=0){const e=entries[index],text=normalize(e.message??"");

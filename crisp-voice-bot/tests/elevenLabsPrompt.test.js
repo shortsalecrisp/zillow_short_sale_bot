@@ -36,7 +36,7 @@ test("priority considers the whole turn and hearing precedes questions and actio
 test("intro is its own entire turn and exposes no dynamic continuation script", () => {
   const s = section("Intro only");
   assert.match(s, /requires this opening once/);
-  assert.match(s, /\n"Hi, this is {{assistantName}} with Crisp Short Sales\. We help with short-sale lender paperwork\. Is \{\{streetAddress\}\} your listing\?"/);
+  assert.match(s, /\n"Hi, this is {{assistantName}}, the AI assistant at Crisp Short Sales\. Are you the listing agent for \{\{streetAddress\}\}\?"/);
   assert.match(s, /Stop after the question\. Wait for a NEW live-caller turn/);
   assert.match(s, /occurred before the introduction and does not count as a response/);
   assert.match(s, /Do not append a second qualification question, Yoni offer, or callback question/);
@@ -54,7 +54,7 @@ test("post-intro handles an answer to the new opener without repeating the pitch
   assert.match(s, /If they confirm the listing but also say/);
   assert.match(s, /It is, but I'm good\. Thank you/);
   assert.match(s, /do not promise to take care of anything/);
-  assert.match(s, /Would help with lender paperwork or calls be useful for this listing\?/);
+  assert.match(s, /I work with Yoni Kutler, our short-sale negotiator\. He handles the lender calls and paperwork at no cost to you or the seller\. Would that help on this one\?/);
   assert.match(s, /Do not substitute a seller-package status question or an arbitrary qualification question/);
   assert.match(s, /A clear yes to the needs question indicates interest in help, not live-transfer consent/);
   assert.match(s, /A clear no means the listing-agent check failed, not that the caller rejected all service or opted out/);
@@ -82,7 +82,7 @@ test("live identity and first-turn questions do not restart the pitch", () => {
   assert.match(s, /Answer first-turn questions directly/);
   assert.match(s, /Shortening requires actual earlier screening\/hold, not a name or hello/);
   assert.match(s, /regardless of name/);
-  assert.match(s, /Hi, \{\{assistantName\}\} with Crisp Short Sales\. Is \{\{streetAddress\}\} your listing\?/);
+  assert.match(s, /A new listener gets the same AI introduction and listing question/);
   assert.match(s, /Only the same listener who heard your identity gets a bare listing check/);
   assert.match(s, /Needs\/presence recovery requires that listener's explicit listing confirmation/);
   assert.match(s, /otherwise repair only the listing question/);
@@ -296,7 +296,7 @@ test("self-initiated contact does not silently create future calls or an automat
 });
 test("live transfer consent, business approval, questions and revocation remain distinct", () => {
   const s = section("Live transfer request");
-  assert.match(s, /Would you like me to see if Yoni, our short-sale specialist, can join this call now\?/);
+  assert.match(s, /Would you like me to see if Yoni can join us now\?/);
   assert.match(s, /Qualification answers are not live-transfer consent/);
   assert.match(s, /transferApproved: true and approvalStatus: accepted plus current caller consent/);
   assert.match(s, /A new restriction or unanswered question blocks the handoff even after approval/);

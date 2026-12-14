@@ -135,7 +135,7 @@ test("ElevenLabs outbound payload uses Eryn/Maya while preserving opener assignm
   assert.equal("speed" in body.conversation_initiation_client_data.conversation_config_override.tts, false);
   assert.match(
     body.conversation_initiation_client_data.dynamic_variables.voicemailMessage,
-    /^Hi, this is Maya with Crisp Short Sales/,
+    /^Hi, this is Maya, the AI assistant at Crisp Short Sales, calling about /,
   );
 });
 

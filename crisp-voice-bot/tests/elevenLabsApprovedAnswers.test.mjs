@@ -38,7 +38,7 @@ test('the single listing-agent check is answerable while other compound answers 
   assert.match(prompt, /Later clear confirmation overrides the earlier ambiguity or wrong-listing inference/);
   assert.match(prompt, /answer their latest question, and leave any obsolete ending, waiting or contact-outcome path/);
   assert.match(postIntro, /A clear yes confirms listing ownership only, not interest in help, a transfer or callback/);
-  assert.match(postIntro, /Would help with lender paperwork or calls be useful for this listing\?/);
+  assert.match(postIntro, /I work with Yoni Kutler, our short-sale negotiator\. He handles the lender calls and paperwork at no cost to you or the seller\. Would that help on this one\?/);
   assert.match(postIntro, /If the caller confirms they have the listing and asks what the call is about, answer only the purpose from the answer library and wait/);
   assert.match(postIntro, /Do not attach the needs question to that answer/);
   assert.doesNotMatch(postIntro, /Are you handling those yourself\?/);
@@ -153,8 +153,8 @@ test('explicit opt-out and current-call ending markers remain verbatim', () => {
   assert.match(prompt, /I don't have a verified reason for that label. Thanks for correcting it/);
 });
 test('attempt-one voicemail remains backend-owned and cannot be recited on attempt two', async () => {
-  const expected = "Hi, this is {{assistantName}} with Crisp Short Sales calling about the short sale listing at {{streetAddress}}. We specialize in helping agents with the short sale process and can handle the paperwork, phone calls, and the whole process with the lender to take that work off your shoulders. Yoni is our short sale specialist, and he can answer any questions you have. Give him a call back at 404-300-9526 when you get a chance. Thanks.";
-  const lines = prompt.split('\n').filter(line => line.startsWith('"Hi, this is {{assistantName}} with Crisp Short Sales calling about'));
+  const expected = "Hi, this is {{assistantName}}, the AI assistant at Crisp Short Sales, calling about {{streetAddress}}. Yoni Kutler handles the lender calls and paperwork for short sales. You can reach him at ${VOICE_RETURN_NUMBER_SPOKEN}.";
+  const lines = prompt.split('\n').filter(line => line.includes('calling about {{streetAddress}}. Yoni Kutler handles'));
   assert.deepEqual(lines, []);
   const backend = await readFile(new URL('../src/lib/elevenLabs.ts', import.meta.url), 'utf8');
   assert.ok(backend.includes(expected.replace('{{assistantName}}', '${assistantName}').replace('{{streetAddress}}', '${streetAddress}')));

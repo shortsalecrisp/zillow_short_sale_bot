@@ -2,7 +2,7 @@ import axios, { AxiosError, type AxiosInstance } from "axios";
 import { randomUUID } from "node:crypto";
 import { config } from "./config";
 import { rememberElevenLabsCallContext } from "./elevenLabsCallContext";
-import { VOICE_CONVERSATION_POLICY_VERSION } from "./elevenLabsConversationPolicy";
+import { VOICE_CONVERSATION_POLICY_VERSION, VOICE_RETURN_NUMBER_SPOKEN } from "./elevenLabsConversationPolicy";
 import { buildElevenLabsOpenerVariant } from "./elevenLabsOpenerVariant";
 import { scheduleElevenLabsPostCallFallback } from "./elevenLabsPostCall";
 import {
@@ -414,11 +414,11 @@ function resolveElevenLabsVoiceVariant(metadata: CallMetadata): ElevenLabsVoiceV
 }
 
 function buildVoicemailMessage(streetAddress: string, callAttemptNumber: number, assistantName: string): string {
-  if (callAttemptNumber > 1) {
+  if (callAttemptNumber !== 1) {
     return "";
   }
 
-  return `Hi, this is ${assistantName} with Crisp Short Sales calling about the short sale listing at ${streetAddress}. We specialize in helping agents with the short sale process and can handle the paperwork, phone calls, and the whole process with the lender to take that work off your shoulders. Yoni is our short sale specialist, and he can answer any questions you have. Give him a call back at 404-300-9526 when you get a chance. Thanks.`;
+  return `Hi, this is ${assistantName}, the AI assistant at Crisp Short Sales, calling about ${streetAddress}. Yoni Kutler handles the lender calls and paperwork for short sales. You can reach him at ${VOICE_RETURN_NUMBER_SPOKEN}.`;
 }
 
 function resolveElevenLabsOpener(metadata: CallMetadata, assistantName: string) {

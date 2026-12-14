@@ -57,5 +57,5 @@ test("fixed-primary mode ignores a stale Finch override on a queued call", async
   assert.equal(clientData.dynamic_variables.assistantName, "Maya");
   assert.equal(clientData.dynamic_variables.voiceName, "Eryn");
   assert.equal(clientData.conversation_config_override.tts.voice_id, "eryn-voice-id");
-  assert.match(String(clientData.dynamic_variables.voicemailMessage), /^Hi, this is Maya with Crisp Short Sales/);
+  assert.match(String(clientData.dynamic_variables.voicemailMessage), /^Hi, this is Maya, the AI assistant at Crisp Short Sales, calling about /);
 });

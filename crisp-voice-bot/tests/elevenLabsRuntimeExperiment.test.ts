@@ -239,3 +239,18 @@ test("r38 admits only the verified fee revision and preserves r37 receipts", () 
   assert.equal(at(current.versionId, second+1)?.releaseId, current.releaseId);
   assert.equal(at(old.versionId, second+1), null);
 });
+
+test("r39 admits only the verified outreach revision and preserves r38 receipts", () => {
+  const [old, current] = ELEVENLABS_V4_PRODUCTION_RELEASES.slice(10, 12);
+  assert.equal(old.releaseId, "maya_v4_production_20261213_r38");
+  assert.equal(old.releaseEndedAt, current.releaseStartedAt);
+  assert.equal(current.releaseId, "maya_v4_production_20261213_r39");
+  const second = Math.floor(Date.parse(current.releaseStartedAt) / 1000);
+  const receipt = {finalReceiptMatched:true,testMode:false,durationSecs:20,branchId:ELEVENLABS_V4_PRODUCTION.branchId};
+  const at = (versionId: string, startTimeUnixSecs: number) => v4ProductionReceiptRelease({...receipt, versionId, startTimeUnixSecs});
+  assert.equal(at(old.versionId, second-1)?.releaseId, old.releaseId);
+  assert.equal(at(old.versionId, second), null);
+  assert.equal(at(current.versionId, second-1), null);
+  assert.equal(at(current.versionId, second+1)?.releaseId, current.releaseId);
+  assert.equal(at(old.versionId, second+1), null);
+});

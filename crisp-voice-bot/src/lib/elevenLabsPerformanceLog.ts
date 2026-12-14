@@ -1,3 +1,4 @@
+import { MAYA_JOIN_CHECK, MAYA_LISTING_CHECK, MAYA_SERVICE_CHECK, MAYA_SERVICE_REASON } from "./elevenLabsMayaTurns";
 import type { CallMetadata } from "../types";
 import { isOfficeCallRoutingGreeting, isOrganizationServiceGreeting, matchesReviewedFirstName } from "./elevenLabsContactIdentity";
 import { completedMailboxGreetings, hasScreeningMailboxHandoff, hasTerminalCarrierUnavailable, hasTerminalGoogleCallAssistUnavailable, hasTerminalRecordedMailbox, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isRecordedNoVoicemailGreeting, isCompletedRecordedMailboxGreeting, isRepeatedPhoneMenuFragment, isScreeningNameEcho } from "./elevenLabsRecordingState";
@@ -38,6 +39,7 @@ const POLICY_STRATIFICATION_INSTRUCTIONS =
 const CODEX_ANALYSIS_INSTRUCTIONS =
   "When asked how the voice bot performance is going, parse every CODEX_VOICE_CALL_METRICS_V1 block in AP/voice_notes. " +
   "For contact-evidence-v2 blocks, use contactEvidence instead of provider call status or rawSignals.hasMeaningfulUserTranscript to count human contact. The legacy flags.liveAnswered now means apparent human speech, including separately labeled gatekeepers; targetAgentAnswered requires transcript identity/role evidence. Null means unknown, never zero. Greeting-only contact is apparent, not authenticated. Older blocks without contactEvidence require transcript reclassification; do not pool their inflated liveAnswered flag. Automated replies never count as agent engagement. Latency fields are transcript turn-start differences, not acoustic response gaps. " +
+  "listing-first-evidence-v2 measures the property question first and the lender-service reason separately, after confirmation. " +
   "openingMeasurementRevision listing-opening-evidence-v1 recognizes the uniform listing question across script revisions. Earlier r15-r21 opening/reason flags used a stale policy list and require final-transcript remeasurement before funnel comparison; do not rewrite consent, identity, outcomes or cohort membership from these delivery flags. " +
   POLICY_STRATIFICATION_INSTRUCTIONS + " " +
   "When available, handoffEvidence.initialLiveTransferConsent records historical consent to check availability, including checks interrupted by the caller. Read it separately from transferCompleted and latestContactPreference. " +
@@ -249,7 +251,7 @@ function classifyContact(transcript: PerformanceTranscriptItem[], fullName: stri
     const lastQuestion = lastAssistantMessage.match(/(?:^|[.!?])\s*([^.!?]+\?)\s*$/)?.[1] ?? lastAssistantMessage;
     const simpleIdentityQuestion = /\b(?:is this|am i speaking (?:with|to))\b/.test(lastQuestion) ||
       /\bare you the listing agent\b/.test(lastQuestion) || /\bis .{1,120} your listing\?/.test(lastQuestion);
-    const exactListingQuestion = /\bis .{1,120} your listing\?/.test(lastQuestion);
+    const exactListingQuestion = MAYA_LISTING_CHECK.test(lastAssistantMessage) || /\bis .{1,120} your listing\?/.test(lastQuestion);
     const identityAnswer = /^(?:yes|yeah|yep|speaking|this is (?:he|she)|i am)[.!?]*$/.test(text) &&
       simpleIdentityQuestion && !/\band\b|\b(?:handling|want|help|may i|can i)\b/.test(lastQuestion);
     const sameTurnListingAffirmativeRefusal =
@@ -512,16 +514,21 @@ export function buildVoicePerformanceLog(input: BuildVoicePerformanceLogInput): 
   const callbackOrLaterSignal = contact.humanAnswered === true && hasCallbackOrLaterSignal(humanTranscript, "");
   // Wording belongs to the policy family, not a revision allowlist. Provider/cohort admission stays exact.
   const policy = input.metadata.declaredConversationPolicyVersion ?? "";
+  const usesListingFirstOpening = liveSpeechTranscript.some(item => isAssistantRole(item.role) &&
+    (MAYA_LISTING_CHECK.test(item.message ?? "") || MAYA_SERVICE_REASON.test(item.message ?? "") ||
+      MAYA_SERVICE_CHECK.test(item.message ?? "")));
   const usesServiceFirstOpening = policy === "maya-service-first-recovery-20261003" ||
     /^maya-uniform-lead-conversion-\d{8}(?:-r[1-9]\d*)?$/.test(policy) || /^maya-v4-production-\d{8}-r[1-9]\d*$/.test(policy);
   const usesListingAgentOpening = input.metadata.initialOpeningPolicy === "listen_first_listing_agent_v2";
   const reasonMessageIndex = firstAssistantMessageIndexMatching(
     liveSpeechTranscript,
+    usesListingFirstOpening ? MAYA_SERVICE_REASON :
     usesServiceFirstOpening ? /\bwe help with short-sale lender paperwork\b/i :
       usesListingAgentOpening ? /\bwe help with lender paperwork and calls\b/i : /\bshort sale\b/i,
   );
   const openingQuestionIndex = firstAssistantMessageIndexMatching(
     liveSpeechTranscript,
+    usesListingFirstOpening ? MAYA_LISTING_CHECK :
     usesServiceFirstOpening
       ? /\bis .{1,120} your listing\?/i
       : usesListingAgentOpening
@@ -530,10 +537,10 @@ export function buildVoicePerformanceLog(input: BuildVoicePerformanceLogInput): 
   );
   const liveYoniNowOfferIndex = firstAssistantMessageIndexMatching(
     liveSpeechTranscript,
-    /\b(?:bring Yoni|get Yoni|Yoni.*onto (?:this|the) call|Yoni.*on the phone|Yoni.*join this call now|try him (?:right )?now|available (?:right )?now)\b/i,
+    usesListingFirstOpening ? MAYA_JOIN_CHECK : /\b(?:bring Yoni|get Yoni|Yoni.*onto (?:this|the) call|Yoni.*on the phone|Yoni.*join this call now|try him (?:right )?now|available (?:right )?now)\b/i,
   );
   const needsQuestionIndex = firstAssistantMessageIndexMatching(liveSpeechTranscript,
-    /\bwould help with lender paperwork or calls be useful for this listing\?/i);
+    usesListingFirstOpening ? MAYA_SERVICE_CHECK : /\bwould help with lender paperwork or calls be useful for this listing\?/i);
   const reasonDelivered = reasonMessageIndex !== -1;
   const openingQuestionDelivered = openingQuestionIndex !== -1;
   const agentRespondedAfterReason = hasUserMessageAfter(humanTranscript, reasonMessageIndex);
@@ -547,7 +554,7 @@ export function buildVoicePerformanceLog(input: BuildVoicePerformanceLogInput): 
     /\b(?:is this|can i speak with|trying to reach)\b/i.test(message),
   ).length;
   const identityStatementCount = assistantMessages.filter((message) =>
-    /\b(?:this is|i'm)\s+\S+\s+with Crisp Short Sales\b/i.test(message),
+    /\b(?:this is|i'm)\s+\S+\s+(?:with|the AI assistant at) Crisp Short Sales\b/i.test(message),
   ).length;
   const aiSuspicion = /\b(?:ai|chatbot|robot|actual human|real person|human being)\b/i.test(agentText);
   const finalReceiptMatched = input.conversation.conversation_id === input.conversationId &&
@@ -572,7 +579,7 @@ export function buildVoicePerformanceLog(input: BuildVoicePerformanceLogInput): 
   const payload = {
     schema: "voice_call_metrics_v1",
     measurementRevision: "handoff-evidence-v3",
-    openingMeasurementRevision: "listing-opening-evidence-v1",
+    openingMeasurementRevision: usesListingFirstOpening ? "listing-first-evidence-v2" : "listing-opening-evidence-v1",
     codexInstructions: CODEX_ANALYSIS_INSTRUCTIONS,
     abTestScope: {
       cohort: VOICE_AB_TEST_COHORT,

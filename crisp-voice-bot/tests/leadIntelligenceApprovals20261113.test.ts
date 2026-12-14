@@ -30,7 +30,7 @@ test("new target after screening hears identity; only an already introduced list
   const prompt = readFileSync(new URL("../docs/elevenlabs-agent-prompt.md", import.meta.url), "utf8");
   assert.match(OPENING_HANDOFF_POLICY, /A matching name does not prove delivered identity/);
   assert.ok(OPENING_HANDOFF_POLICY.includes(VOICE_SHORT_LISTING_RECOVERY));
-  assert.match(prompt, /A new listener gets "Hi, \{\{assistantName\}\} with Crisp Short Sales/);
+  assert.match(prompt, /A new listener gets the same AI introduction and listing question/);
   assert.match(prompt, /regardless of name/);
   assert.match(prompt, /Only the same listener who heard your identity gets a bare listing check/);
   assert.match(prompt, /Never infer identity from the lead name, silence or skip_turn/);

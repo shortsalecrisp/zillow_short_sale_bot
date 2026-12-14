@@ -1,3 +1,4 @@
+import { MAYA_LISTING_CHECK, MAYA_SERVICE_CHECK } from "./elevenLabsMayaTurns";
 export type RecordingStateTranscriptItem = {
   role?: string;
   message?: string | null;
@@ -205,9 +206,9 @@ export function hasReciprocalListingConversation(transcript: readonly RecordingS
     const message = normalizeText(turn.message ?? "");
     if (!/\p{L}/u.test(message)) continue;
     if (turn.role === "assistant" || turn.role === "agent") {
-      topic = /\bis .{1,120} your listing\?$/.test(message) ? "listing" :
+      topic = MAYA_LISTING_CHECK.test(message) || /\bis .{1,120} your listing\?$/.test(message) ? "listing" :
         /\bare you representing the seller\b.*\?$/.test(message) ? "representation" :
-        /\bwould help with lender paperwork\b.*\?$/.test(message) ? "lender help" : undefined;
+        MAYA_SERVICE_CHECK.test(message) || /\bwould help with lender paperwork\b.*\?$/.test(message) ? "lender help" : undefined;
     } else if (turn.role === "user") {
       if (topic && /^(?:i\s*[-–—]+\s*)?(?:yes|yeah|yep|it is|that's mine|i am|no|nope)[.! ]*$/.test(message)) {
         answeredTopics.add(topic);

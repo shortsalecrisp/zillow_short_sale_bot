@@ -1,3 +1,4 @@
+import { MAYA_JOIN_CHECK } from "./elevenLabsMayaTurns";
 export type TransferConsentTranscriptItem = {
   role?: string;
   message?: string | null;
@@ -54,6 +55,7 @@ function latestMessageIndexBefore(
 
 function assistantOfferedImmediateLiveTransfer(message: string): boolean {
   const text = normalizeText(message);
+  if (/\bjoin us\b/.test(text)) return MAYA_JOIN_CHECK.test(text);
   return (
     /\b(?:yoni|him)\b/.test(text) &&
     (/\b(?:right now|now|on the phone|hop on|hop on with us|bring (?:him|yoni) in|connect|transfer|patch)\b/.test(
@@ -97,6 +99,11 @@ export function hasLiveTransferToolCall(transcript: TransferConsentTranscriptIte
   return getLiveTransferToolIndex(transcript) !== -1;
 }
 
+function completeJoinOffer(message: string): boolean {
+  return MAYA_JOIN_CHECK.test(message) ||
+    /(?:^|[.!?]\s+)would you like me to (?:see|check) if yoni\b[^.!?]{0,100}\b(?:join (?:this|the) call|speak with you) (?:right )?now\?$/i.test(message.trim());
+}
+
 // Owner notification evidence only. Never authorizes a call or a transfer.
 export function getAcceptedLiveTransferOffer(
   transcript: TransferConsentTranscriptItem[], isLive: (message: string) => boolean,
@@ -106,7 +113,7 @@ export function getAcceptedLiveTransferOffer(
   for (const turn of transcript) {
     if (!turn.message || !/[\p{L}\p{N}]/u.test(turn.message)) continue;
     if (isAssistantRole(turn.role)) {
-      offer = /(?:^|[.!?]\s+)would you like me to (?:see|check) if yoni\b[^.!?]{0,100}\b(?:join (?:this|the) call|speak with you) (?:right )?now\?$/i.test(turn.message.trim()) ? turn.message : "";
+      offer = completeJoinOffer(turn.message) ? turn.message : "";
     } else if (turn.role === "user") {
       const message = turn.message;
       if (isLive(message)) {
@@ -144,7 +151,7 @@ export function getLiveTransferAvailabilityEvidence(transcript: TransferConsentT
     if (!turn.message || !/[a-z0-9]/i.test(turn.message)) continue;
     const offer = previousSpeaker?.message ?? "";
     if (turn.role === "user" && isAssistantRole(previousSpeaker?.role) &&
-        /(?:^|[.!?]\s+)would you like me to (?:see|check) if yoni\b[^.!?]{0,100}\b(?:join (?:this|the) call|speak with you) (?:right )?now\?$/i.test(offer.trim()) &&
+        completeJoinOffer(offer) &&
         !hasAmbiguousOrConflictingSignal(turn.message) &&
         (isSimplePositiveReply(turn.message) || /^(?:sure[, ]+yes|yes[, ]+sure)[.!]?$/.test(normalizeText(turn.message)))) {
       initialConsent = true;

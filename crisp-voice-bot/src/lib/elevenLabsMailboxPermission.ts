@@ -124,7 +124,7 @@ export function assessElevenLabsMailboxPermission(value: unknown, secret: string
   const first = typeof input.first_name === "string" ? normalize(input.first_name).split(" ")[0] ?? "" : "";
   const full = typeof input.full_name === "string" ? normalize(input.full_name) : "";
   if (isUnrelatedMailbox(messages.map((text, index) => index === greetingIndex ? greeting ?? text : text), greetingIndex, first, full)) return answer("exit");
-  if (entries.some(entry => entry.role === "agent" && /\b(?:your listing|bring yoni|join this call now|would help with lender)\b/.test(normalize(entry.message ?? "")))) return answer("hold");
+  if (entries.some(entry => entry.role === "agent" && /\b(?:your listing|are you the listing agent for|bring yoni|join this call now|join us now|would help with lender|would that help on this one)\b/.test(normalize(entry.message ?? "")))) return answer("hold");
   if (ready) return answer("deliver");
 
   const identity = receiptIdentity(input.conversation_id, attempt, messages);

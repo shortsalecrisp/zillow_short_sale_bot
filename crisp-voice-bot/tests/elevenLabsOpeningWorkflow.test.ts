@@ -78,7 +78,7 @@ test("a current question routes to main, while an old pickup cannot trigger qual
   assert.match(OPENING_LISTENER_PROMPT, /During the initial greeting, before a NEW live caller reply after the introduction, do not qualify the listing/);
   assert.match(OPENING_LISTENER_PROMPT, /Once that new reply arrives, the shared business policy and opening handoff contract govern the next response even if this node remains active/);
   assert.doesNotMatch(OPENING_LISTENER_PROMPT, /Never qualify[^\n]+in this stage/);
-  assert.match(OPENING_LISTENER_PROMPT, /We help with short-sale lender paperwork\. Is \{\{streetAddress\}\} your listing\?/);
+  assert.match(OPENING_LISTENER_PROMPT, /the AI assistant at Crisp Short Sales\. Are you the listing agent for \{\{streetAddress\}\}\?/);
   assert.match(OPENING_LISTENER_PROMPT, /If the only new transcript is "\.\.\."/);
   assert.match(OPENING_LISTENER_PROMPT, /never say "Are you there\?"/);
   assert.doesNotMatch(OPENING_LISTENER_PROMPT, /\{\{openerScript\}\}/);

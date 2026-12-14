@@ -1,3 +1,4 @@
+import { MAYA_LISTING_CHECK, MAYA_SERVICE_CHECK, MAYA_JOIN_CHECK } from "./elevenLabsMayaTurns";
 import axios, { AxiosError } from "axios";
 import { isOfficeCallRoutingGreeting, isOrganizationServiceGreeting, matchesReviewedFirstName } from "./elevenLabsContactIdentity";
 import { config } from "./config";
@@ -968,11 +969,13 @@ export function shouldTreatAsPositiveNeedsAnswer(conversation: ElevenLabsConvers
     const item = messages[index];
     if ((item.role !== "assistant" && item.role !== "agent") || typeof item.message !== "string") continue;
     const question = normalizeText(item.message);
-    if (!/\bwould help with lender paperwork or calls be useful for this listing\b/.test(question) &&
+    const listingFirst = MAYA_SERVICE_CHECK.test(question);
+    if (!listingFirst && !/\bwould help with lender paperwork or calls be useful for this listing\b/.test(question) &&
       !/^would help with lender paperwork(?: or calls)?\b/.test(question) &&
       !/\bte ser[ií]a [uú]til (?:apoyo|ayuda) con (?:esos|los) tr[aá]mites para (?:tu|esta) propiedad\b/.test(question)) continue;
     const answer = messages.slice(index + 1).find((next) =>
-      next.role === "user" && typeof next.message === "string" && hasMeaningfulSpokenContent(next.message));
+      (listingFirst || next.role === "user") && typeof next.message === "string" && hasMeaningfulSpokenContent(next.message));
+    if (listingFirst && (answer?.role !== "user" || !answer.message || !liveContactMessages(conversation).includes(answer.message))) continue;
     positive = Boolean(answer?.message &&
       /^(?:yes|yeah|yep|sure|it would|yes[, ]+it would|yes[, ]+(?:thanks|thank you)|that would|absolutely|definitely|s[ií]|claro|por supuesto)[.!? ]*$/i.test(answer.message.trim()));
   }
@@ -992,12 +995,13 @@ export function getMissingHandoffReview(conversation: ElevenLabsConversation): M
   let offer = "", review: MissingHandoffReview | undefined;
   for (const item of conversation.transcript ?? []) {
     if (["agent", "assistant"].includes(item.role ?? "") && item.message?.trim()) {
-      if (/would you like me to see if yoni,? our short[- ]sale specialist/i.test(item.message)) offer = item.message;
+      if (MAYA_JOIN_CHECK.test(item.message) || /would you like me to see if yoni,? our short[- ]sale specialist/i.test(item.message)) offer = item.message;
+      else if (MAYA_JOIN_CHECK.test(offer)) offer = "";
       continue;
     }
     if (item.role !== "user" || !item.message || !live.has(item.message) || !offer) continue;
     const reply = normalizeText(item.message).replace(/[.!?]+$/g, "");
-    const complete = /\bcan join this call now\?\s*$/i.test(offer);
+    const complete = MAYA_JOIN_CHECK.test(offer) || /\bcan join this call now\?\s*$/i.test(offer);
     const interrupted = /specialist[, ]*\.{3}\s*$/i.test(offer);
     if ((complete || interrupted) && /^(?:yes|yeah|sure|please do|i'd like that|i would like that|yes please)$/.test(reply)) {
       review = { offer, reply: item.message, evidence: complete ? "explicit_live_now" : "interrupted_offer" };
@@ -1337,7 +1341,7 @@ function declinedServiceAfterIdentityClarification(conversation: ElevenLabsConve
   const liveMessages = new Set(liveContactMessages(conversation));
   return messages.some((item, index) => {
     if ((item.role !== "assistant" && item.role !== "agent") ||
-        !/\bwould help with\b.{0,100}\bbe useful\b/i.test(item.message ?? "")) return false;
+        !(MAYA_SERVICE_CHECK.test(item.message ?? "") || /\bwould help with\b.{0,100}\bbe useful\b/i.test(item.message ?? ""))) return false;
     // An identity answer does not consume the pending service question.
     const next = messages.slice(index + 1).filter(turn => turn.message && hasMeaningfulSpokenContent(turn.message)).slice(0, 3);
     const [question, identity, refusal] = next;
@@ -1358,7 +1362,7 @@ function confirmedListingWithExplicitServiceDecline(conversation: ElevenLabsConv
   const liveMessages = new Set(liveContactMessages(conversation));
   return messages.some((item, index) => {
     if ((item.role !== "assistant" && item.role !== "agent") ||
-        !(/\bis\b.{0,120}\byour listing\b/i.test(item.message ?? "") ||
+        !(MAYA_LISTING_CHECK.test(item.message ?? "") || /\bis\b.{0,120}\byour listing\b/i.test(item.message ?? "") ||
           /\bdo you (?:have|handle)\b.{0,80}\b(?:this|that|the)?\s*listing\b/i.test(item.message ?? ""))) return false;
     const next = messages.slice(index + 1).find(turn =>
       turn.role === "user" && typeof turn.message === "string" && hasMeaningfulSpokenContent(turn.message));
@@ -1378,6 +1382,7 @@ export function shouldTreatAsNotInterested(conversation: ElevenLabsConversation)
   const directPoliteRefusal = messages.some((item, index) =>
     item.role === "user" &&
     /^no[, ]+(?:thanks|thank you)[.!? ]*$/i.test((item.message ?? "").trim()) &&
+    !MAYA_JOIN_CHECK.test(messages.slice(0, index).reverse().find(turn => hasMeaningfulSpokenContent(turn.message ?? ""))?.message ?? "") &&
     messages.slice(0, index).some((prior) =>
       (prior.role === "assistant" || prior.role === "agent") &&
       typeof prior.message === "string" && hasMeaningfulSpokenContent(prior.message)));
@@ -1402,11 +1407,11 @@ export function shouldTreatAsNotInterested(conversation: ElevenLabsConversation)
     (offer?.role === "assistant" || offer?.role === "agent") && !decline.message.includes("?") && (
       (/\bwe help with short[- ]sale lender paperwork\b.{0,140}\bis\b.{1,120}\byour listing\?$/.test(offerText) &&
         /^(?:(?:i|we) )?(?:do not|don't) need (?:the |any |your )?help(?:[,.! ]+(?:thank you|thanks))?[.! ]*$/.test(normalizeText(decline.message))) ||
-      (/\bwould help with lender paperwork or calls be useful for this listing\?$/.test(offerText) &&
+      ((MAYA_SERVICE_CHECK.test(offerText) || /\bwould help with lender paperwork or calls be useful for this listing\?$/.test(offerText)) &&
         /^i (?:do not|don't) think so(?:[,.! ]+(?:thank you|thanks))?[.! ]*$/.test(normalizeText(decline.message)))
     );
   const serviceWasOffered = messages.some(item => ["agent", "assistant"].includes(item.role ?? "") &&
-    /\bwould help with lender paperwork or calls be useful\b/i.test(item.message ?? ""));
+    (MAYA_SERVICE_CHECK.test(item.message ?? "") || /\bwould help with lender paperwork or calls be useful\b/i.test(item.message ?? "")));
   const lastSubstantiveCallerTurn = liveContactMessages(conversation).map(normalizeText).filter(message =>
     !/^(?:(?:oh|ok(?:ay)?|thank you|thanks|goodbye|bye)[.!?, ]*)+$/.test(message)).at(-1) ?? "";
   const terminalServiceRefusal = serviceWasOffered &&
@@ -1414,11 +1419,11 @@ export function shouldTreatAsNotInterested(conversation: ElevenLabsConversation)
   const contextualServiceDecline = messages.some((item, index) => {
     if ((item.role !== "assistant" && item.role !== "agent") || !item.message) return false;
     const question = normalizeText(item.message);
-    const helpQuestion = /\bwould help with\b.{0,100}\bbe useful\b/.test(question);
+    const helpQuestion = MAYA_SERVICE_CHECK.test(question) || /\bwould help with\b.{0,100}\bbe useful\b/.test(question);
     const spanishHelpQuestion = /\bte gustar[ií]a ayuda con\b.{0,120}\b(?:papeleo|tr[aá]mites|llamadas)\b/.test(question);
     const priorHelpQuestion = messages.slice(0, index).some(prior =>
       (prior.role === "assistant" || prior.role === "agent") &&
-      /\bwould help with\b.{0,100}\bbe useful\b/i.test(prior.message ?? ""));
+      (MAYA_SERVICE_CHECK.test(prior.message ?? "") || /\bwould help with\b.{0,100}\bbe useful\b/i.test(prior.message ?? "")));
     const clarification = priorHelpQuestion && (
       /\bwould (?:that|this) help on (?:this|the) file\?/.test(question) ||
       (/\bwe help (?:collect|prepare)\b.{0,100}\b(?:documents?|paperwork|lender|bank)\b/.test(question) &&
@@ -1454,7 +1459,8 @@ export function shouldTreatAsNotInterested(conversation: ElevenLabsConversation)
       return false;
     }
     const question = normalizeText(item.message);
-    const asksWhetherServiceIsNeeded =
+    if (MAYA_JOIN_CHECK.test(question)) return false;
+    const asksWhetherServiceIsNeeded = MAYA_SERVICE_CHECK.test(question) ||
       /\bdoes (?:that|this) sound like\b.{0,60}\b(?:need|useful|helpful|beneficial)\b/.test(question);
     if (
       !(
@@ -1559,7 +1565,7 @@ export function shouldTreatAsWrongListingContact(
   for (let index = 0; index < messages.length; index += 1) {
     const item = messages[index];
     if ((item.role !== "assistant" && item.role !== "agent") ||
-        !/\b(?:is\b.{1,140}\byour listing|do you have the listing at (?:that|this) address)\?/i.test(item.message ?? "")) continue;
+        !(MAYA_LISTING_CHECK.test(item.message ?? "") || /\b(?:is\b.{1,140}\byour listing|do you have the listing at (?:that|this) address)\?/i.test(item.message ?? ""))) continue;
     const answerIndex = messages.slice(index + 1).findIndex((next) =>
       next.role === "user" && typeof next.message === "string" && hasMeaningfulSpokenContent(next.message));
     if (answerIndex < 0) continue;
@@ -2476,7 +2482,7 @@ function hasTargetIdentityAfterAutomatedScreening(
       return true;
     }
     if (/^(?:yes|yeah|yep|speaking|this is (?:he|she)|i am)[.!?]*$/.test(text) &&
-      /\bis .{1,120} your listing\?/.test(lastAssistantMessage)) {
+      (MAYA_LISTING_CHECK.test(lastAssistantMessage) || /\bis .{1,120} your listing\?/.test(lastAssistantMessage))) {
       return true;
     }
   }
@@ -3704,7 +3710,7 @@ async function processPostCallOutcomeForConversationUnlocked(
     const priorAssistant = [...turns.slice(0, index)].reverse().find(prior =>
       (prior.role === "assistant" || prior.role === "agent") && typeof prior.message === "string")?.message ?? "";
     return answer.split(/\s+/).length >= 3 ||
-      (/^(?:yes|yeah|yep|correct|it is)$/.test(answer) && /\bis\b.{1,120}\byour listing\?/i.test(priorAssistant));
+      (/^(?:yes|yeah|yep|correct|it is)$/.test(answer) && (MAYA_LISTING_CHECK.test(priorAssistant) || /\bis\b.{1,120}\byour listing\?/i.test(priorAssistant)));
   });
   if (hasLiveWordsBeforeDisconnect && hasLiveHumanAssistantExchange(conversation) &&
       /(?:silence|no response|lost connection)/i.test(conversation.metadata?.termination_reason ?? "")) {
