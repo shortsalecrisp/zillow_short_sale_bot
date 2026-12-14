@@ -4877,6 +4877,7 @@ def _sms_enforce_first_person(decision: Dict[str, Any]) -> Dict[str, Any]:
 
 
 YONI_PUBLIC_CONTACT_REPLY = "My name is Yoni Kutler. You can call or text me at 404-300-9526 anytime."
+SMS_AVAILABLE_NOW_REPLY = "Thanks.  Let me finish up what i was doing and will call you shortly."
 LEGACY_YONI_PUBLIC_CONTACT_REPLY = "Yoni Kutler - 404-300-9526. You can call or text anytime."
 YONI_CONTACT_CARD_REPLY = (
     "My name is Yoni Kutler. Call or text me at 404-300-9526, email yoni@crispshortsales.com, "
@@ -5116,6 +5117,7 @@ def _sms_response_id_for_text(value: Any) -> str:
     text = _sms_normalize_whitespace(value).lower()
     known_replies = {
         **SMS_FILE_DISCOVERY,
+        "available_now_ack": SMS_AVAILABLE_NOW_REPLY,
         "contact_card": YONI_CONTACT_CARD_REPLY,
         "fee_specific": SMS_SPECIFIC_FEE_REPLY,
         "buyer_cost_concern": SMS_BUYER_COST_CONCERN_REPLY,
@@ -6927,6 +6929,54 @@ def _sms_resolve_future_callback_reference(value: Any, reference_at: Any = None)
     return f"{due.strftime('%B')} {due.day}, {due.year}"
 
 
+def _sms_available_now_window(row: Dict[str, str], text: str, received_at: Any) -> bool:
+    """Mirror the narrow Apps Script priority event for the alternate Tasker endpoint."""
+    value = _sms_normalize_whitespace(text).lower().replace("’", "'").rstrip(".!?")
+    value = re.sub(r"^(?:yes|sure|ok|okay|yeah|yep)[,!. ]+", "", value)
+    value = re.sub(r"[, ]+(?:thanks|please|thank you)$", "", value)
+    direct = re.fullmatch(
+        r"(?:(?:(?:can|could|would|will) you|you can|feel free to) )?(?:please )?"
+        r"(?:(?:call|phone|ring)(?: me)?|give me a call) (?:right )?now"
+        r"|(?:i can|we can|can we|let's) (?:talk|speak|chat) (?:right )?now", value,
+    )
+    span = re.fullmatch(
+        r"(?:(?:(?:i'?m|i am) )?(?:free|available)(?: (?:right )?now)? for (?:the )?(?:next )?"
+        r"|i have (?:the next )?)([1-9]\d?) (?:minutes?|mins?)(?: (?:right now|now|to talk|for a call))?", value,
+    )
+    if not direct:
+        if not span and not re.fullmatch(
+            r"(?:(?:i'?m|i am) )?(?:free|available)(?: (?:to talk|for a call))? (?:right )?now(?: (?:to talk|for a call))?"
+            r"|(?:right )?now(?: works(?: for me)?| is good(?: for me)?)?", value,
+        ):
+            return False
+        if (not re.search(r"\b(?:call|talk|speak|chat)\b", row.get("last_outbound_text", ""), re.I)
+                and row.get("callback_requested", "").lower() != "yes"):
+            return False
+    if (not all(str(row.get(key) or "").strip() for key in ("last_message_id", "agent_name", "listing_address"))
+            or len(_sms_normalize_phone(row.get("phone"))) != 10
+            or _sms_is_closed_marketing_conversation(row) or _sms_is_prior_opt_out_conversation(row)
+            or re.search(r"\b(?:do not call|don['’]?t call|email only|text only|opt[- ]?out)\b",
+                         f"{row.get('response_status', '')} {row.get('conversation_summary', '')}", re.I)):
+        return False
+    # Require the original handset timestamp. Never give a replay a new window.
+    stamp = str(received_at or "").strip()
+    try:
+        if re.fullmatch(r"\d{10}(?:\d{3})?", stamp):
+            start = int(stamp) / (1000 if len(stamp) == 13 else 1)
+        elif re.fullmatch(r"\d{1,2}-\d{1,2}-\d{2} \d{1,2}\.\d{2}", stamp):
+            from zoneinfo import ZoneInfo
+            start = datetime.strptime(stamp, "%m-%d-%y %H.%M").replace(tzinfo=ZoneInfo("America/New_York")).timestamp()
+        else:
+            dt = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                return False
+            start = dt.timestamp()
+    except (ValueError, OverflowError):
+        return False
+    now = time.time()
+    return start <= now and now + SMS_CHATBOT_REPLY_DELAY_SECONDS < start + 60 * (int(span[1]) if span else 10)
+
+
 def _sms_is_untimed_explicit_callback(value: Any) -> bool:
     text = _sms_normalize_whitespace(value).lower()
     if (
@@ -8325,7 +8375,7 @@ def _sms_file_discovery_decision(row_obj: Dict[str, str], text: str) -> Optional
 
 
 def _sms_fast_decision(
-    row_obj: Dict[str, str], inbound_text: str, received_at: Any = None
+    row_obj: Dict[str, str], inbound_text: str, received_at: Any = None, *, available_now: bool = False
 ) -> Optional[Dict[str, Any]]:
     t = _sms_rejection_text(inbound_text)
 
@@ -8872,6 +8922,20 @@ def _sms_fast_decision(
             reason="Agent will initiate contact later; acknowledged without a callback question or owner takeover",
         )
 
+    if available_now:
+        active_call = any(
+            str(row_obj.get(field, "")).strip().lower() in {
+                "queued", "in_progress", "calling", "connected", "live_transfer", "transfer_pending",
+            }
+            for field in ("call_eligible", "call_booking_status", "voice_call_1_result", "voice_call_2_result")
+        )
+        return _sms_decision(
+            reply_text="" if active_call else SMS_AVAILABLE_NOW_REPLY,
+            lead_status="Y", handoff_needed=True, alert_needed=True, block_reply=active_call,
+            reason="Agent explicitly available now; immediate callback handed off",
+            call_booking_status="call_now", handoff_type="CALL NOW", send_reply_before_handoff=True,
+        )
+
     if _sms_is_untimed_explicit_callback(t):
         return _sms_decision(
             reply_text="Perfect, thanks.",
@@ -9213,9 +9277,9 @@ def _sms_is_previously_answered_question_with_approved_no_offers_update(
 
 
 def _sms_build_decision(
-    row_obj: Dict[str, str], inbound_text: str, received_at: Any = None
+    row_obj: Dict[str, str], inbound_text: str, received_at: Any = None, *, available_now: bool = False
 ) -> Dict[str, Any]:
-    fast = _sms_fast_decision(row_obj, inbound_text, received_at)
+    fast = _sms_fast_decision(row_obj, inbound_text, received_at, available_now=available_now)
     decision = fast if fast is not None else _sms_openai_decision(row_obj, inbound_text)
     decision = _sms_enforce_service_scope(decision, row_obj)
     decision = _sms_sanitize_unsolicited_material_promise(decision, inbound_text)
@@ -9815,7 +9879,13 @@ def _sms_handle_incoming(body: Dict[str, Any], request_id: str) -> Dict[str, Any
             })
 
     auto_count = _sms_count(row_obj)
-    classified_decision = _sms_build_decision(row_obj, inbound_text, received_at)
+    available_now = _sms_available_now_window(row_obj, inbound_text, body.get("received_at"))
+    if available_now:
+        phone_col = headers.index("phone")
+        phone = _sms_normalize_phone(phone_raw)
+        available_now = sum(1 for row in rows[1:] if len(row) > phone_col and
+                            _sms_normalize_phone(row[phone_col]) == phone) == 1
+    classified_decision = _sms_build_decision(row_obj, inbound_text, received_at, available_now=available_now)
     terminal_locked = (
         str(row_obj.get("human_override") or "").upper() == "TRUE"
         or str(row_obj.get("handoff_flag") or "").upper() == "TRUE"

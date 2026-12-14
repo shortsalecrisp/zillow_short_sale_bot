@@ -7,6 +7,7 @@ const chatbot = fs.readFileSync(new URL('../apps_script/sms_chatbot.js', import.
 const actualSender = chatbot.slice(chatbot.indexOf('function sendHandoffEmail_('),
   chatbot.indexOf('function shouldSendInfoEmail_('));
 const invitation = 'Do you have some time for a quick call to go over your listing and what we do?';
+const nowReply = 'Thanks. Let me finish up what i was doing and will call you shortly.';
 const past = milliseconds => new Date(Date.now() - milliseconds).toISOString();
 
 function sheet(rows) {
@@ -23,7 +24,7 @@ function sheet(rows) {
 // with in-memory Sheets. No network requests, prospective contacts or triggers.
 function fixture(state={},extra={}) {
   const inbound=sheet([['created_at']]), mail=sheet([['created_at']]);
-  const opt={inbound,mail,mailings:[],devices:[],metrics:[],triggers:[],...extra};
+  const opt={inbound,mail,pendingSheet:sheet([['created_at']]),mailings:[],devices:[],metrics:[],triggers:[],...extra};
   const h=smsHarness({last_outbound_text:invitation,...state},opt);
   opt.crm=()=>sheet([Object.keys(h.state),Object.values(h.state)]);
   h.evaluate(actualSender+'\n'+`
@@ -32,7 +33,7 @@ function fixture(state={},extra={}) {
     ensureSmsOutboxTriggersBestEffortV14_=()=>{};
     reconcileUncertainHandoffEmailV11_=()=>{};
     getSheet_=()=>options.crm();
-    getSmsSpreadsheet_=()=>({getSheetByName:n=>n==="sms_inbound_queue"?options.inbound:n==="sms_handoff_email_outbox"?options.mail:null});
+    getSmsSpreadsheet_=()=>({getSheetByName:n=>n==="sms_inbound_queue"?options.inbound:n==="sms_handoff_email_outbox"?options.mail:n==="sms_pending_sends"?options.pendingSheet:null});
     console={log:m=>options.metrics.push(m)};
     MailApp={sendEmail:msg=>{options.mailings.push(msg); if(options.afterMail)options.afterMail()}};
     notifyAvailableNowOwnerV1_=event=>{options.devices.push(event); if(options.pushFailure)throw Error("push");};
@@ -75,9 +76,46 @@ for (const text of ['Call me now','Can you call me now?', "I'm available now.",
     assert.ok(opt.metrics.every(m=>JSON.parse(m).handset_under_60s && JSON.parse(m).queue_under_60s===null && !m.includes(h.state.phone) && !m.includes(text)));
     h.evaluate('drainHandoffEmailOutboxV11_()');
     assert.equal(opt.mailings.length,1);
-    if (text.includes('15')) assert.equal(result.should_reply,false);
+    assert.equal(result.should_reply,true);
+    assert.equal(result.reply_text,nowReply);
+    assert.equal(h.evaluate('getDeliveredResponseId_('+JSON.stringify(nowReply)+')'),'available_now_ack');
+    assert.equal(h.state.callback_requested,'yes');
+    assert.equal(h.state.call_booking_status,'call_now');
+    assert.equal(h.state.human_override,'TRUE');
+    assert.equal(request('Free now',past(10000),'another').should_reply,false);
   });
 }
+
+test('the explicit now reply expires with the actual window and requires the same live turn at dispatch',()=>{
+  for (const scenario of ['send','later stop','call started','changed listing','expired','owner took over','duplicate phone']) {
+    const {h,opt,request,inbound}=fixture();
+    const start=past(20000);
+    const result=request('I have 3 minutes right now',start);
+    assert.equal(result.reply_text,nowReply);
+    const key=h.evaluate('newHandoffReplyKey_(state.phone)');
+    const permit=JSON.parse(h.props.getProperty(key));
+    assert.equal(permit.expires_at,Date.parse(start)+180000);
+    if (scenario==='later stop') inbound.rows.push([new Date(),'queued','queue2','digest','later',h.state.phone,'STOP']);
+    if (scenario==='call started') h.state.call_eligible='queued';
+    if (scenario==='changed listing') h.state.listing_address='Different listing';
+    if (scenario==='expired') h.props.setProperty(key,JSON.stringify({...permit, expires_at:Date.now()-1}));
+    if (scenario==='owner took over') h.evaluate('clearNewHandoffReply_(state.phone)');
+    if (scenario==='duplicate phone') opt.crm=()=>sheet([Object.keys(h.state),Object.values(h.state),Object.values(h.state)]);
+    opt.pending=[new Date(),'queued','request','origin',h.state.phone,result.reply_text,'I have 3 minutes right now'];
+    const reason=h.evaluate('getPendingSmsStaleReason_(options.pending)');
+    assert.equal(reason==='',scenario==='send',scenario+' '+reason);
+  }
+});
+
+test('no new reply during active call or at cap, while keeping the owner handoff',()=>{
+  for (const state of [{call_eligible:'queued'},{call_booking_status:'in_progress'},{auto_reply_count:3}]) {
+    const {opt,request}=fixture(state);
+    const result=request('Call me now');
+    assert.equal(result.should_reply,false);
+    assert.equal(result.handoff_needed,true);
+    assert.equal(opt.mailings.length,1);
+  }
+});
 
 test('a now update after a human handoff bypasses the normal 20 minute delay and sends no SMS',()=>{
   const {opt,request}=fixture({human_override:'TRUE',handoff_flag:'TRUE',ai_state:'handoff'});
@@ -105,7 +143,8 @@ test('no priority for expired timestamps, uncertain identity, a review invitatio
     [{},'Call me',30000],[{},'Yes',30000],[{},'Please call me tomorrow',30000]
   ]) {
     const {opt,request}=fixture(state);
-    request(text,past(age));
+    const result=request(text,past(age));
+    assert.notEqual(result.reply_text,nowReply,text);
     assert.equal(opt.devices.length,0,text);
     assert.ok(opt.mailings.every(m=>!m.subject.startsWith('AVAILABLE NOW')),text);
   }
@@ -218,6 +257,8 @@ test('an original Sheet receipt sets the latency clock independently of minute-o
   assert.equal(opt.devices.length,1);
   assert.equal(opt.devices[0].queue_created_at,created.toISOString());
   assert.equal(inbound.rows[1][1],'processed');
+  assert.equal(opt.pendingSheet.rows.length,2);
+  assert.equal(opt.pendingSheet.rows[1][5],nowReply);
   for(const m of opt.metrics.map(s=>JSON.parse(s))) {
     assert.equal(m.handset_minute_only,true);
     assert.equal(m.handset_under_60s,null);

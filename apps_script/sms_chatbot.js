@@ -969,7 +969,8 @@ function handleIncomingSmsCore_(body, queueCreatedMs) {
   // Classify once before the cap so terminal high-value intents (scheduled
   // callbacks, direct help, stats, fee negotiation) keep their specific
   // handoff reason instead of being flattened into MAX REPLIES.
-  const ruleResult = applyFastRules_(inboundText, currentRowObj, receivedAt);
+  const priorityNow = availableNowEventV1_(currentRowObj, body, inboundText);
+  const ruleResult = applyFastRules_(inboundText, currentRowObj, receivedAt, priorityNow);
 
   // The reply cap is a terminal human handoff, even for questions that have
   // an early deterministic answer. Preserve opt-outs, routing noise, and an
@@ -1025,7 +1026,6 @@ function handleIncomingSmsCore_(body, queueCreatedMs) {
       reason: "Agent requested Spanish communication; English response provided"
     };
   }
-  const priorityNow = availableNowEventV1_(currentRowObj, body, inboundText);
   // This argument comes only from the durable claim, never the SMS payload.
   if (priorityNow && Number.isFinite(queueCreatedMs) && queueCreatedMs > 0) {
     priorityNow.queue_created_at = new Date(queueCreatedMs).toISOString();
@@ -1723,7 +1723,7 @@ function handleIncomingSmsCore_(body, queueCreatedMs) {
     }
 
     if (decision.send_reply_before_handoff && shouldSendBotReply_(decision, capReached && !decision.bypass_reply_cap)) {
-      authorizeNewHandoffReply_(phoneRaw, body.message_id, decision.reply_text);
+      authorizeNewHandoffReply_(phoneRaw, body.message_id, decision.reply_text, priorityNow);
     }
 
     if (shouldSendInfoEmail_(ruleResult, decision)) {
@@ -2228,13 +2228,16 @@ function newHandoffReplyKey_(phone) {
   return "SMS_NEW_HANDOFF_REPLY_V1_" + normalizePhone_(phone);
 }
 
-function authorizeNewHandoffReply_(phone, messageId, replyText) {
+function authorizeNewHandoffReply_(phone, messageId, replyText, priorityNow) {
   if (!messageId || !replyText || hasPendingSmsTakeoverV11_(phone)) return;
+  const nowReply = normalizeWhitespace_(replyText) === normalizeWhitespace_(AVAILABLE_NOW_REPLY_V1_);
+  if (nowReply && !priorityNow) return;
   // One exact answer may accompany the transition to a NEW human handoff.
   // This is not permission to restart later automation or send old replies.
   PropertiesService.getScriptProperties().setProperty(newHandoffReplyKey_(phone), JSON.stringify({
     message_id: String(messageId), reply_text: normalizeWhitespace_(String(replyText)),
-    expires_at: Date.now() + 10 * 60 * 1000
+    available_now: nowReply ? priorityNow : undefined,
+    expires_at: Math.min(Date.now() + 10 * 60 * 1000, nowReply ? Date.parse(priorityNow.expires_at) : Infinity)
   }));
 }
 
@@ -2251,10 +2254,11 @@ function isAuthorizedNewHandoffReply_(phone, messageId, replyText, rowObj) {
     clearNewHandoffReply_(phone);
     return false;
   }
-  return normalizePhone_(rowObj && rowObj[HEADERS.phone]) === normalizePhone_(phone) &&
+  const match = normalizePhone_(rowObj && rowObj[HEADERS.phone]) === normalizePhone_(phone) &&
     String(rowObj && rowObj[HEADERS.last_message_id] || "") === String(messageId) &&
     String(permit.message_id) === String(messageId) &&
     permit.reply_text === normalizeWhitespace_(String(replyText || ""));
+  return match && (!permit.available_now || (!activeVoiceCallV1_(rowObj) && availableNowFreshV1_(permit.available_now)));
 }
 
 function clearPendingSmsControlEventV11_(phone, eventId) {
@@ -2599,6 +2603,7 @@ function hasDeliveredResponseId_(rowObj, responseId) {
 
 function getDeliveredResponseId_(text) {
   const t = normalizeWhitespace_(String(text || ""));
+  if (t === normalizeWhitespace_(AVAILABLE_NOW_REPLY_V1_)) return "available_now_ack";
   if (isSpecificFeeReplyText_(t)) return "fee_specific";
   const discovery = discoveryPromptId_(t);
   if (discovery) return discovery;
@@ -3293,7 +3298,7 @@ function fileDiscoveryDecision_(text, rowObj, lastOutbound) {
     reason: "Asked one question about the current listing: " + kind};
 }
 
-function applyFastRules_(text, rowObj, receivedAt) {
+function applyFastRules_(text, rowObj, receivedAt, priorityNow) {
   const t = normalizeWhitespace_(String(text || "").toLowerCase());
   const lastOutbound = normalizeWhitespace_(String(rowObj && rowObj[HEADERS.last_outbound_text] || ""));
 
@@ -3887,20 +3892,23 @@ function applyFastRules_(text, rowObj, receivedAt) {
   }
 
   const explicitUntimedCallback = isUntimedExplicitCallbackSignal_(t);
-  if (explicitUntimedCallback || isImmediateCallSignal_(t) || isOpenCallWindowSignal_(t)) {
+  if (priorityNow || explicitUntimedCallback || isImmediateCallSignal_(t) || isOpenCallWindowSignal_(t)) {
+    // An ordinary "call me", a yes or a future time does not authorize a promise.
+    const holdNowReply = !!priorityNow && (activeVoiceCallV1_(rowObj) ||
+      hasPendingSmsTakeoverV11_(priorityNow.source_phone));
     return {
       matched: true,
-      reply_text: "Perfect, thanks.",
+      reply_text: holdNowReply ? "" : (priorityNow ? AVAILABLE_NOW_REPLY_V1_ : "Perfect, thanks."),
       lead_status: "Y",
       conversation_done: false,
       handoff_needed: true,
       needs_review: false,
-      block_reply: false,
+      block_reply: holdNowReply,
       call_booking_status: "call_now",
       callback_requested: "yes",
       send_reply_before_handoff: true,
-      handoff_type: explicitUntimedCallback ? "CALL REQUESTED" : "CALL WINDOW OPEN",
-      reason: explicitUntimedCallback
+      handoff_type: priorityNow ? "CALL NOW" : (explicitUntimedCallback ? "CALL REQUESTED" : "CALL WINDOW OPEN"),
+      reason: priorityNow ? "Agent explicitly available now; immediate callback handed off" : explicitUntimedCallback
         ? "Agent explicitly requested an untimed callback; acknowledged and handed off"
         : "Agent is available for a call; acknowledged and handed off"
     };
@@ -6697,6 +6705,7 @@ function lastOutboundWasMaterialPromise_(text) {
 
 function lastOutboundWasCallPromise_(text) {
   const t = normalizeWhitespace_(String(text || "").toLowerCase());
+  if (t === normalizeWhitespace_(AVAILABLE_NOW_REPLY_V1_).toLowerCase()) return true;
   const patterns = [
     /\bcalling you now\b/,
     /\bi'?ll call you now\b/,
@@ -7439,6 +7448,14 @@ function joinUniqueNameTokens_(parts) {
   });
 
   return tokens.join(" ");
+}
+
+const AVAILABLE_NOW_REPLY_V1_ = "Thanks.  Let me finish up what i was doing and will call you shortly.";
+
+function activeVoiceCallV1_(row) {
+  // Maya writes "queued" when the attempt starts, before the final outcome.
+  return [row.call_eligible, row.call_booking_status, row.voice_call_1_result, row.voice_call_2_result]
+    .some(value => /^(?:queued|in_progress|calling|connected|live_transfer|transfer_pending)$/i.test(String(value || "").trim()));
 }
 
 // Only a whole, unambiguous present-tense SMS is eligible. In particular,
