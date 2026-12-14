@@ -3985,6 +3985,10 @@ function getPendingSmsStaleReason_(outboxRow, decisionCapture, lockedPendingRows
     if (isScheduledFollowup && data[i].row !== scheduledCrmRow) continue;
     var newHandoffReply = typeof isAuthorizedNewHandoffReply_ === "function" &&
       isAuthorizedNewHandoffReply_(phone, messageId, outboxRow[5], rowObj);
+    if (!newHandoffReply && typeof AVAILABLE_NOW_REPLY_V1_ === "string" &&
+        replyText === normalizePendingSmsInboundText_(AVAILABLE_NOW_REPLY_V1_)) {
+      return "Immediate callback authorization expired or changed";
+    }
     if (!approvedOfferScopeReply && !newHandoffReply &&
         (String(rowObj[HEADERS.human_override] || "").toUpperCase() === "TRUE" ||
          String(rowObj[HEADERS.handoff_flag] || "").toUpperCase() === "TRUE" ||
