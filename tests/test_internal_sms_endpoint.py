@@ -1806,6 +1806,44 @@ def test_sms_declarative_callback_and_month_window_refinement_are_captured(monke
     assert sender.calls == []
 
 
+def test_sms_explicit_future_video_call_is_callback_but_third_party_meetings_are_not(monkeypatch):
+    module, sheet, sender = _import_webhook_server(
+        monkeypatch,
+        sender_result=FakeSendResult(success=True),
+    )
+
+    response = TestClient(module.app).post(
+        "/sms-chatbot",
+        data={
+            "token": "secret-token",
+            "action": "incoming_sms",
+            "phone": "+19542357723",
+            "message": "Lets connect via Zoom call next week",
+            "message_id": "video-callback-1",
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert module._sms_is_scheduled_callback("Lets connect via Zoom call next week") is True
+    assert module._sms_extract_scheduled_callback_reference(
+        "Lets connect via Zoom call next week"
+    ) == "Next Week"
+    assert body["should_reply"] is False
+    assert body["call_booking_status"] == "scheduled_callback"
+    assert body["callback_time"] == "Next Week"
+    assert sheet.rows[2][37] == "yes"
+    assert sheet.rows[2][38] == "Next Week"
+    assert sender.calls == []
+
+    for third_party_meeting in (
+        "Lets connect with the lender via Zoom next week",
+        "Lets meet with my client on video next week",
+        "My client has a video meeting next week",
+    ):
+        assert module._sms_is_scheduled_callback(third_party_meeting) is False
+
+
 def test_sms_post_handoff_repeated_callback_time_does_not_request_another_alert(monkeypatch):
     module, sheet, sender = _import_webhook_server(monkeypatch, sender_result=FakeSendResult(success=True))
     sheet.rows[2][13] = "handoff"

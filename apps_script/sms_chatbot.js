@@ -6132,7 +6132,8 @@ function isExplicitDayOrDateCallbackSignal_(text) {
 
   if (/\b(?:do not|don['’]?t|dont)\s+(?:call|text|contact|reach out|follow up|get in touch|connect)\b/.test(t) ||
       /\bnot\s+(?:(?:this|next|coming)\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/.test(t) ||
-      /\b(?:talk|speak|chat)\s+(?:with|to)\s+(?:(?:the|a|my|our)\s+)?(?:lender|bank|client|seller|buyer)\b/.test(t)) {
+      /\b(?:talk|speak|chat)\s+(?:with|to)\s+(?:(?:the|a|my|our)\s+)?(?:lender|bank|client|seller|buyer)\b/.test(t) ||
+      /\b(?:connect|meet)\s+(?:with|to)\s+(?:(?:the|a|my|our)\s+)?(?:lender|bank|client|seller|buyer)\b/.test(t)) {
     return false;
   }
 
@@ -6145,7 +6146,8 @@ function isExplicitDayOrDateCallbackSignal_(text) {
     /\b(?:i['’]?ll|i will|we['’]?ll|we will)\s+(?:call|phone|ring)\s+you\b/,
     /\b(?:let['’]?s|lets|can\s+we|could\s+we|would\s+you|can\s+you)\s+(?:set\s+up\s+(?:a\s+)?time\s+to\s+)?(?:talk|speak|chat)\b/,
     /\b(?:i|we)\s+can\s+(?:talk|speak|chat)\b/,
-    /\bset\s+up\s+(?:a\s+)?time\s+(?:for\s+us\s+)?to\s+(?:talk|speak|chat)\b/
+    /\bset\s+up\s+(?:a\s+)?time\s+(?:for\s+us\s+)?to\s+(?:talk|speak|chat)\b/,
+    /\b(?:let['’]?s|lets|can\s+we|could\s+we|we\s+can)\s+(?:connect|meet)\s+(?:via|on|by)\s+(?:a\s+)?(?:zoom|video)(?:\s+(?:call|meeting))?\b/
   ];
 
   return patterns.some(function(pattern) { return pattern.test(t); });
@@ -6158,7 +6160,8 @@ function isSchedulingSignal_(text) {
       /\b(?:do not|don['\u2019]?t|dont)\s+call\b/.test(t)) return false;
   const compactClock = t.match(/\b\d{3,4}\s*(?:am|pm)\b/i);
   if (compactClock && !normalizeCallbackClockText_(compactClock[0])) return false;
-  const callContext = /\b(?:call|phone|ring|talk|speak|chat)\b/.test(t);
+  const videoMeetingContext = /\b(?:let['’]?s|lets|can\s+we|could\s+we|we\s+can)\s+(?:connect|meet)\s+(?:via|on|by)\s+(?:a\s+)?(?:zoom|video)(?:\s+(?:call|meeting))?\b/.test(t);
+  const callContext = /\b(?:call|phone|ring|talk|speak|chat)\b/.test(t) || videoMeetingContext;
   if (/\b(?:auction|foreclosure|sale date|closing date|deadline)\b/.test(t) &&
       !/\b(?:call|text|phone|talk|speak|chat)\b/.test(t)) return false;
   if (!callContext) return false;
@@ -9178,6 +9181,21 @@ function testApprovedLeadIntelligenceRules_() {
       !isSchedulingSignal_(declarativeCallbackText) ||
       extractScheduledCallbackReference_(declarativeCallbackText) !== "Next Week") {
     throw new Error("Declarative callback classification regression");
+  }
+  const videoCallbackText = "Lets connect via Zoom call next week";
+  if (!isExplicitDayOrDateCallbackSignal_(videoCallbackText) ||
+      !isSchedulingSignal_(videoCallbackText) ||
+      extractScheduledCallbackReference_(videoCallbackText) !== "Next Week") {
+    throw new Error("Explicit future video-call classification regression");
+  }
+  for (const thirdPartyVideoMeeting of [
+    "Lets connect with the lender via Zoom next week",
+    "Lets meet with my client on video next week",
+    "My client has a video meeting next week"
+  ]) {
+    if (isExplicitDayOrDateCallbackSignal_(thirdPartyVideoMeeting) || isSchedulingSignal_(thirdPartyVideoMeeting)) {
+      throw new Error("Third-party video meeting became callback consent: " + thirdPartyVideoMeeting);
+    }
   }
   const unavailableUntilMondayDecision = applyFastRules_("I will be out until Monday", {});
   if (!isUnavailableUntilCallbackReferenceSignal_("I will be out until Monday") ||
