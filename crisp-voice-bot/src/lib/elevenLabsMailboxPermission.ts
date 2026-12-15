@@ -27,11 +27,13 @@ function completeInvitation(text: string): boolean {
   const textOption = /\b(?:text me|send (?:me )?(?:a )?text|shoot me (?:a )?text)(?: message)?\b/.test(text);
   const farewell = /\b(?:thank you|thanks|(?:you )?have a (?:good|great|nice|blessed|wonderful) day|goodbye|bye(?:-bye)?)[.! ]*$/.test(text) ||
     /\b(?:thank you|thanks)\b.{0,45}\bi look forward to (?:speaking|talking) (?:to|with) you(?: soon)?[.! ]*$/.test(text);
-  const invitation = /\bleave (?:me |us )?(?:a |your )?(?:(?:brief|quick|detailed) (?:but detailed )?)?(?:message|voice ?mail|name\b.{0,24}\b(?:phone )?number)\b/.test(text);
+  const invitation = /\bleave (?:me |us )?(?:a |your )?(?:(?:brief|quick|detailed) (?:but detailed )?)?(?:message|voice ?mail|name\b.{0,24}\b(?:(?:phone )?number|(?:a )?(?:brief )?message))\b/.test(text);
   const officeClosing = /\b(?:someone|i|we) (?:will|'ll) (?:return your call|get back (?:to|with) you|call you back)\b/.test(text);
+  const recordedUnavailable = /\b(?:sorry (?:we|i) missed your call|unable to answer|can't come to the phone|en este momento no puedo contestar)\b/.test(text);
   return (namedGreeting && textOption && invitation && farewell) ||
     (invitation && officeClosing && (namedGreeting || /^(?:please|if you) leave\b/.test(text)) &&
-      (farewell || /\b(?:as soon as possible|as soon as i can)[.! ]*$/.test(text)));
+      (farewell || /\b(?:as soon as possible|as soon as i can)[.! ]*$/.test(text))) ||
+    (recordedUnavailable && invitation && officeClosing && farewell);
 }
 
 function isUnrelatedMailbox(messages: string[], index: number, firstName: string, fullName: string): boolean {

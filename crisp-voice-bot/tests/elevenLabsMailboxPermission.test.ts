@@ -89,6 +89,12 @@ test("completed leave-message greetings keep common send-text wording in the gua
       { first_name: "Gregg", full_name: "Gregg Example" }],
     ["It's Lisa Owner at Example Realty. Sorry I missed your call. Feel free to leave a message or shoot me a text message. Have a great day.",
       { first_name: "Lisa", full_name: "Lisa Owner" }],
+    ["I'm your real estate agent, Alyssa, with Example Realty. I'm so sorry I missed your call. If you leave a message, I will return your call at my very earliest opportunity. Have a great day.",
+      { first_name: "Alyssa", full_name: "Alyssa Example" }],
+    ["Hola, has llamado a Abril Example. En este momento no puedo contestar. Hi, you have reached Abril Example. I am unable to answer right now. Please leave your name and a brief message and I will return your call as soon as possible. Thank you.",
+      { first_name: "Abril", full_name: "Abril Example" }],
+    ["Hello, and thanks for calling the Example Real Estate Group. Sorry we missed your call, but if you leave us your name and number, we will get back with you as soon as possible. Thanks.",
+      { first_name: "Alex", full_name: "Alex Example" }],
   ]) {
     const pending = run([greeting], identity);
     assert.equal(pending.decision, "settle", greeting);
