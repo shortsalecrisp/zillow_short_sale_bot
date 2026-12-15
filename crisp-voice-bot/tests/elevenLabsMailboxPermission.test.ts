@@ -63,6 +63,40 @@ test("completed carrier, personal and screening mailboxes end attempt two withou
   assert.equal(run([...screener, "Can you call me back?"], { attempt: 2 }).decision, "live");
 });
 
+test("first-attempt terminal screeners deliver once while the same second-attempt path stays silent", () => {
+  const screener = ["Hi. If you record your name and reason for calling, I'll see if this person is available.",
+    "Thanks, Maya. Please stay on the line.",
+    "I'm sorry, this person is not available. If you would like to leave an additional message, please reply after the tone."];
+  assert.equal(run(screener).decision, "deliver");
+  assert.equal(run(screener, { attempt: 2 }).decision, "exit");
+  assert.equal(run([...screener, "Who is this?"]).decision, "live");
+});
+
+test("carrier fragments settle safely and only a later completed record prompt can authorize delivery", () => {
+  const fragment = "Your call has been forwarded to an automated voice messaging system.";
+  const ready = "At the tone, please record your message. When you've finished recording, you may hang up or press one for more options.";
+  const pending = run([fragment]);
+  assert.equal(pending.decision, "settle");
+  assert.equal(run([fragment], { wait_token: pending.wait_token }, time + 10_000).decision, "hold");
+  assert.equal(run([fragment, ready], { wait_token: pending.wait_token }, time + 10_000).decision, "deliver");
+  assert.equal(run([fragment, "Who is this?"], { wait_token: pending.wait_token }, time + 10_000).decision, "live");
+  assert.equal(run([fragment, "This mailbox is full."], { wait_token: pending.wait_token }, time + 10_000).decision, "exit");
+});
+
+test("completed leave-message greetings keep common send-text wording in the guarded mailbox path", () => {
+  for (const [greeting, identity] of [
+    ["Hi, this is Greg. I can't come to the phone right now, so please leave a message. And for a quicker reply, please do send a text. Thanks so much. Bye-bye.",
+      { first_name: "Gregg", full_name: "Gregg Example" }],
+    ["It's Lisa Owner at Example Realty. Sorry I missed your call. Feel free to leave a message or shoot me a text message. Have a great day.",
+      { first_name: "Lisa", full_name: "Lisa Owner" }],
+  ]) {
+    const pending = run([greeting], identity);
+    assert.equal(pending.decision, "settle", greeting);
+    assert.equal(run([greeting], { ...identity, wait_token: pending.wait_token }, time + 10_000).decision, "deliver", greeting);
+    assert.equal(run([greeting], { ...identity, attempt: 2 }).decision, "exit", greeting);
+  }
+});
+
 test("completed conditional tone invitation, unavailable mailbox and rejected recording get distinct decisions", () => {
   const tone = "Hi, this is Alex Owner. Thank you for calling. I'm with clients, so if you'd like to leave a message, please do so at the tone, or you can call my main office. Thank you very much and have a great day. Bye-bye.";
   const unconfigured = "I'm sorry. The person you are trying to reach has a voicemail box that has not been set up yet. Please try your call again later. Goodbye.";

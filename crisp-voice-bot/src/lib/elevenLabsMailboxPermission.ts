@@ -23,9 +23,9 @@ const normalize = (text: string) => text.trim().toLowerCase().replace(/[\u2018\u
 function completeInvitation(text: string): boolean {
   if (isCompletedRecordedMailboxGreeting(text) && !isRecordedNoVoicemailGreeting(text) && !isRecordedTextOnlyGreeting(text)) return true;
   if (!END_PUNCTUATION.test(text) || /\?|\.{2,}|\b(?:i(?:'m| am) here|my greeting says|reading|for example)\b/.test(text)) return false;
-  const namedGreeting = /^(?:(?:hi|hello)[.!?, ]+)?(?:you(?:'ve| have) reached|this is|thank you for calling)\b/.test(text);
-  const textOption = /\b(?:text me|send me (?:a )?text)\b/.test(text);
-  const farewell = /\b(?:thank you|thanks|(?:you )?have a (?:good|great|nice|blessed|wonderful) day|goodbye)[.! ]*$/.test(text) ||
+  const namedGreeting = /^(?:(?:hi|hello)[.!?, ]+)?(?:you(?:'ve| have) reached|this is|it's|thank you for calling)\b/.test(text);
+  const textOption = /\b(?:text me|send (?:me )?(?:a )?text|shoot me (?:a )?text)(?: message)?\b/.test(text);
+  const farewell = /\b(?:thank you|thanks|(?:you )?have a (?:good|great|nice|blessed|wonderful) day|goodbye|bye(?:-bye)?)[.! ]*$/.test(text) ||
     /\b(?:thank you|thanks)\b.{0,45}\bi look forward to (?:speaking|talking) (?:to|with) you(?: soon)?[.! ]*$/.test(text);
   const invitation = /\bleave (?:me |us )?(?:a |your )?(?:(?:brief|quick|detailed) (?:but detailed )?)?(?:message|voice ?mail|name\b.{0,24}\b(?:phone )?number)\b/.test(text);
   const officeClosing = /\b(?:someone|i|we) (?:will|'ll) (?:return your call|get back (?:to|with) you|call you back)\b/.test(text);
@@ -104,12 +104,27 @@ export function assessElevenLabsMailboxPermission(value: unknown, secret: string
     END_PUNCTUATION.test(prior) && MENU.test(prior) && menuKey(prior) === menuKey(latest);
   const greetings = completedMailboxGreetings(entries, text => isCompletedRecordedMailboxGreeting(text) || completeInvitation(text));
   const latestGreeting = greetings.get(turns.at(-1)?.index ?? -1)?.text ?? latest;
-  if (repeatedMenu || hasTerminalVoicemailManagementMenu(entries) || hasTerminalCarrierUnavailable(entries) || hasTerminalScreeningMailbox(entries) ||
+  const screeningMailbox = hasTerminalScreeningMailbox(entries);
+  if (repeatedMenu || hasTerminalVoicemailManagementMenu(entries) || hasTerminalCarrierUnavailable(entries) || (screeningMailbox && attempt === 2) ||
     hasTerminalGoogleCallAssistUnavailable(entries) || isRecordedNoVoicemailGreeting(latestGreeting) || isRecordedTextOnlyGreeting(latestGreeting) ||
     isCarrierMailboxUnavailableNotice(latestGreeting) || hasTerminalMailboxDeliveryFailure(entries, false)) return answer("exit");
 
-  const ready = latestGreeting === latest && END_PUNCTUATION.test(latest) && READY.test(latest);
-  const ordinary = completeInvitation(latestGreeting);
+  const preliminaryCarrier = /^your call has been forwarded to (?:an )?automated (?:voice messaging|voicemail) system[.! ]*$/.test(latest);
+  if (attempt === 1 && preliminaryCarrier) {
+    const identity = receiptIdentity(input.conversation_id, attempt, messages);
+    if (typeof input.wait_token === "string" && input.wait_token !== "") return answer("hold", input.wait_token);
+    const signature = createHmac("sha256", secret).update(`${identity}:${now}`).digest("hex");
+    return answer("settle", `${now}.${signature}`);
+  }
+  const standaloneCarrierReady = /^(?:at the (?:tone|beep),? please record your message|(?:please )?(?:record|leave) your message (?:at|after) the (?:tone|beep))\b/.test(latest) &&
+    /\b(?:hang up|press (?:one|1|#|pound)|more options|callback number)\b/.test(latest);
+  const priorCarrierFragment = /^your call has been forwarded to (?:an )?automated (?:voice messaging|voicemail) system[.! ]*$/.test(prior) ||
+    /^(?:[+\d ()-]{7,}|[a-z][a-z' -]{1,80}) is not available[.! ]*$/.test(prior);
+  const carrierReadyAfterFragment = attempt === 1 && standaloneCarrierReady && priorCarrierFragment;
+  const screeningReady = attempt === 1 && screeningMailbox;
+  const ready = screeningReady || carrierReadyAfterFragment ||
+    (latestGreeting === latest && END_PUNCTUATION.test(latest) && READY.test(latest));
+  const ordinary = screeningReady || carrierReadyAfterFragment || completeInvitation(latestGreeting);
   if (!ordinary && !ready) {
     if (/\?|\b(?:hello|hi|speaking|go ahead|send (?:me|us)|call (?:me|us) back)\b/.test(latest) &&
       !/\b(?:press|dial|hold|record|message|leave|calling|voicemail)\b/.test(latest)) return answer("live");
@@ -118,12 +133,13 @@ export function assessElevenLabsMailboxPermission(value: unknown, secret: string
   // A completed native record-after-tone instruction is sufficient for a
   // silent second-attempt exit, not for first-attempt delivery on its own.
   if (attempt === 2) return answer("exit");
-  const greetingIndex = ready ? messages.length - 2 : messages.length - 1;
-  const greeting = ready ? greetings.get(turns[greetingIndex]?.index ?? -1)?.text : latestGreeting;
-  if (ready && (!greeting || !completeInvitation(greeting))) return answer("hold");
+  const directReady = screeningReady || carrierReadyAfterFragment;
+  const greetingIndex = ready && !directReady ? messages.length - 2 : messages.length - 1;
+  const greeting = ready && !directReady ? greetings.get(turns[greetingIndex]?.index ?? -1)?.text : latestGreeting;
+  if (ready && !directReady && (!greeting || !completeInvitation(greeting))) return answer("hold");
   const first = typeof input.first_name === "string" ? normalize(input.first_name).split(" ")[0] ?? "" : "";
   const full = typeof input.full_name === "string" ? normalize(input.full_name) : "";
-  if (isUnrelatedMailbox(messages.map((text, index) => index === greetingIndex ? greeting ?? text : text), greetingIndex, first, full)) return answer("exit");
+  if (!directReady && isUnrelatedMailbox(messages.map((text, index) => index === greetingIndex ? greeting ?? text : text), greetingIndex, first, full)) return answer("exit");
   if (entries.some(entry => entry.role === "agent" && /\b(?:your listing|are you the listing agent for|bring yoni|join this call now|join us now|would help with lender|would that help on this one)\b/.test(normalize(entry.message ?? "")))) return answer("hold");
   if (ready) return answer("deliver");
 
