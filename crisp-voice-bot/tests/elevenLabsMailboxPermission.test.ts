@@ -103,6 +103,36 @@ test("completed leave-message greetings keep common send-text wording in the gua
   }
 });
 
+test("December 15 organic mailbox variants receive a bounded first-attempt decision", () => {
+  const invitations = [
+    ["Hi. You've reached Fernando Example with Example Realty. I'm sorry I'm not able to take your call right now, but please do leave me a message, and I will return your call as soon as possible. Thank you, and have a magical day.",
+      { first_name: "Fernando", full_name: "Fernando Example" }],
+    ["Hi, you've reached Maggie Example with Example Realty. I'm sorry I missed your call, but please leave me a message or send me a text, and I'll get back with you as soon as possible. Thanks so much, and I hope you're having a great day.",
+      { first_name: "Margaret", full_name: "Margaret Example" }],
+    ["Hello. You've reached Example Collective, your trusted real estate brokerage. We're sorry we missed your call. Please leave your name, number, and a brief message, and one of our team members will return your call as soon as possible. We look forward to helping you with your real estate needs. Have a great day.",
+      { first_name: "Alex", full_name: "Alex Example" }],
+    ["Hello, this is Jeff Demo, realtor and sales agent for Demo Homebuilder. If you will, leave your name, number, and a brief message, and I'll get back to you as soon as possible. Thank you.",
+      { first_name: "Jeffery", full_name: "Jeffery Demo" }],
+  ] as const;
+  for (const [greeting, identity] of invitations) {
+    const pending = run([greeting], identity);
+    assert.equal(pending.decision, "settle", greeting);
+    assert.equal(run([greeting], { ...identity, wait_token: pending.wait_token }, time + 10_000).decision, "deliver", greeting);
+    assert.equal(run([greeting], { ...identity, attempt: 2 }).decision, "exit", greeting);
+  }
+
+  const unavailable = "Telephone number, 404 555 0100. Can't take your call now.";
+  const record = "At the tone, please record your message. When you've finished recording, simply hang up or press pound for further options.";
+  const pending = run([unavailable]);
+  assert.equal(pending.decision, "settle");
+  assert.equal(run([unavailable], { wait_token: pending.wait_token }, time + 10_000).decision, "hold");
+  assert.equal(run([unavailable, record], { wait_token: pending.wait_token }, time + 10_000).decision, "deliver");
+
+  const full = "Please leave your message for [phone]. Sorry, mailbox is full. To send an SMS notification, press five.";
+  assert.equal(run([full]).decision, "exit");
+  assert.equal(run([full], { attempt: 2 }).decision, "exit");
+});
+
 test("completed conditional tone invitation, unavailable mailbox and rejected recording get distinct decisions", () => {
   const tone = "Hi, this is Alex Owner. Thank you for calling. I'm with clients, so if you'd like to leave a message, please do so at the tone, or you can call my main office. Thank you very much and have a great day. Bye-bye.";
   const unconfigured = "I'm sorry. The person you are trying to reach has a voicemail box that has not been set up yet. Please try your call again later. Goodbye.";

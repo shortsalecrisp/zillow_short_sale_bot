@@ -25,11 +25,12 @@ function completeInvitation(text: string): boolean {
   if (!END_PUNCTUATION.test(text) || /\?|\.{2,}|\b(?:i(?:'m| am) here|my greeting says|reading|for example)\b/.test(text)) return false;
   const namedGreeting = /^(?:(?:hi|hello)[.!?, ]+)?(?:you(?:'ve| have) reached|this is|it's|thank you for calling)\b/.test(text);
   const textOption = /\b(?:text me|send (?:me )?(?:a )?text|shoot me (?:a )?text)(?: message)?\b/.test(text);
-  const farewell = /\b(?:thank you|thanks|(?:you )?have a (?:good|great|nice|blessed|wonderful) day|goodbye|bye(?:-bye)?)[.! ]*$/.test(text) ||
-    /\b(?:thank you|thanks)\b.{0,45}\bi look forward to (?:speaking|talking) (?:to|with) you(?: soon)?[.! ]*$/.test(text);
-  const invitation = /\bleave (?:me |us )?(?:a |your )?(?:(?:brief|quick|detailed) (?:but detailed )?)?(?:message|voice ?mail|name\b.{0,24}\b(?:(?:phone )?number|(?:a )?(?:brief )?message))\b/.test(text);
-  const officeClosing = /\b(?:someone|i|we) (?:will|'ll) (?:return your call|get back (?:to|with) you|call you back)\b/.test(text);
-  const recordedUnavailable = /\b(?:sorry (?:we|i) missed your call|unable to answer|can't come to the phone|en este momento no puedo contestar)\b/.test(text);
+  const farewell = /\b(?:thank you|thanks|(?:you )?have a (?:good|great|nice|blessed|wonderful|magical|fantastic) day|goodbye|bye(?:-bye)?)[.! ]*$/.test(text) ||
+    /\b(?:thank you|thanks)\b.{0,45}\bi look forward to (?:speaking|talking) (?:to|with) you(?: soon)?[.! ]*$/.test(text) ||
+    /\b(?:i hope you(?:'re| are) (?:having|enjoying)|hope you have) a (?:good|great|nice|wonderful) day[.! ]*$/.test(text);
+  const invitation = /\bleave (?:me |us )?(?:a |your )?(?:(?:brief|quick|detailed) (?:but detailed )?)?(?:message|voice ?mail|name\b.{0,48}\b(?:(?:phone )?number|(?:a )?(?:brief )?message))\b/.test(text);
+  const officeClosing = /\b(?:(?:someone|one of (?:our|the) (?:team members|agents|staff)) will|(?:i|we)(?: will|'ll)) (?:return your call|get back (?:to|with) you|call you back)\b/.test(text);
+  const recordedUnavailable = /\b(?:(?:(?:we(?:'re| are)|i(?:'m| am)) )?(?:so )?sorry (?:we |i )?(?:missed your call|(?:am |are )?not able to take your call)|unable to answer|can't come to the phone|en este momento no puedo contestar)\b/.test(text);
   return (namedGreeting && textOption && invitation && farewell) ||
     (invitation && officeClosing && (namedGreeting || /^(?:please|if you) leave\b/.test(text)) &&
       (farewell || /\b(?:as soon as possible|as soon as i can)[.! ]*$/.test(text))) ||
@@ -107,12 +108,16 @@ export function assessElevenLabsMailboxPermission(value: unknown, secret: string
   const greetings = completedMailboxGreetings(entries, text => isCompletedRecordedMailboxGreeting(text) || completeInvitation(text));
   const latestGreeting = greetings.get(turns.at(-1)?.index ?? -1)?.text ?? latest;
   const screeningMailbox = hasTerminalScreeningMailbox(entries);
+  const combinedFullMailbox = /^(?:please leave your message for [^.]{1,80}[.! ]+)?sorry,? (?:the )?mailbox is full\b/.test(latest);
   if (repeatedMenu || hasTerminalVoicemailManagementMenu(entries) || hasTerminalCarrierUnavailable(entries) || (screeningMailbox && attempt === 2) ||
     hasTerminalGoogleCallAssistUnavailable(entries) || isRecordedNoVoicemailGreeting(latestGreeting) || isRecordedTextOnlyGreeting(latestGreeting) ||
-    isCarrierMailboxUnavailableNotice(latestGreeting) || hasTerminalMailboxDeliveryFailure(entries, false)) return answer("exit");
+    isCarrierMailboxUnavailableNotice(latestGreeting) || combinedFullMailbox || hasTerminalMailboxDeliveryFailure(entries, false)) return answer("exit");
 
   const preliminaryCarrier = /^your call has been forwarded to (?:an )?automated (?:voice messaging|voicemail) system[.! ]*$/.test(latest);
-  if (attempt === 1 && preliminaryCarrier) {
+  const isPreliminaryUnavailable = (text: string) => /^(?:(?:telephone number[, ]+)?[+\d ()-]{7,}[.! ]+)?can't take your call now[.! ]*$/.test(text) ||
+    /^[+\d ()-]{7,} is not available[.! ]*$/.test(text);
+  const preliminaryUnavailable = isPreliminaryUnavailable(latest);
+  if (attempt === 1 && (preliminaryCarrier || preliminaryUnavailable)) {
     const identity = receiptIdentity(input.conversation_id, attempt, messages);
     if (typeof input.wait_token === "string" && input.wait_token !== "") return answer("hold", input.wait_token);
     const signature = createHmac("sha256", secret).update(`${identity}:${now}`).digest("hex");
@@ -121,8 +126,8 @@ export function assessElevenLabsMailboxPermission(value: unknown, secret: string
   const standaloneCarrierReady = /^(?:at the (?:tone|beep),? please record your message|(?:please )?(?:record|leave) your message (?:at|after) the (?:tone|beep))\b/.test(latest) &&
     /\b(?:hang up|press (?:one|1|#|pound)|more options|callback number)\b/.test(latest);
   const priorCarrierFragment = /^your call has been forwarded to (?:an )?automated (?:voice messaging|voicemail) system[.! ]*$/.test(prior) ||
-    /^(?:[+\d ()-]{7,}|[a-z][a-z' -]{1,80}) is not available[.! ]*$/.test(prior);
-  const carrierReadyAfterFragment = attempt === 1 && standaloneCarrierReady && priorCarrierFragment;
+    /^(?:[+\d ()-]{7,}|[a-z][a-z' -]{1,80}) is not available[.! ]*$/.test(prior) || isPreliminaryUnavailable(prior);
+  const carrierReadyAfterFragment = standaloneCarrierReady && priorCarrierFragment;
   const screeningReady = attempt === 1 && screeningMailbox;
   const ready = screeningReady || carrierReadyAfterFragment ||
     (latestGreeting === latest && END_PUNCTUATION.test(latest) && READY.test(latest));
