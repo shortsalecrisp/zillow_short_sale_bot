@@ -1416,6 +1416,16 @@ export function shouldTreatAsNotInterested(conversation: ElevenLabsConversation)
     !/^(?:(?:oh|ok(?:ay)?|thank you|thanks|goodbye|bye)[.!?, ]*)+$/.test(message)).at(-1) ?? "";
   const terminalServiceRefusal = serviceWasOffered &&
     isExplicitServiceRefusalText(lastSubstantiveCallerTurn);
+  const crispServiceContextDecline = messages.some((item, index) => {
+    if ((item.role !== "assistant" && item.role !== "agent") || !item.message ||
+        !/\bcrisp short sales\b/i.test(item.message) ||
+        !/\bshort[- ]sale\b.{0,80}\b(?:lender|paperwork|listing)\b/i.test(item.message)) return false;
+    const next = messages.slice(index + 1).find(turn =>
+      turn.role === "user" && turn.message && liveMessages.has(turn.message) && hasMeaningfulSpokenContent(turn.message));
+    if (!next?.message || next.message.includes("?")) return false;
+    const answer = normalizeText(next.message).replace(/[.!]+$/g, "").trim();
+    return /^(?:i(?:'m| am) good to go(?:,? but i appreciate (?:the )?outreach)?|it(?:'s| is) all good)(?:,? (?:thanks|thank you))?$/.test(answer);
+  });
   const contextualServiceDecline = messages.some((item, index) => {
     if ((item.role !== "assistant" && item.role !== "agent") || !item.message) return false;
     const question = normalizeText(item.message);
@@ -1503,6 +1513,7 @@ export function shouldTreatAsNotInterested(conversation: ElevenLabsConversation)
     confirmedListingDecline ||
     directServiceRefusal ||
     terminalServiceRefusal ||
+    crispServiceContextDecline ||
     Boolean(contextualClosingRefusal) ||
     directPoliteRefusal ||
     declinedServiceAfterIdentityClarification(conversation) ||

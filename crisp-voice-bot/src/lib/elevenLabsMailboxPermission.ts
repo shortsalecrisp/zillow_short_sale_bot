@@ -23,17 +23,20 @@ const normalize = (text: string) => text.trim().toLowerCase().replace(/[\u2018\u
 function completeInvitation(text: string): boolean {
   if (isCompletedRecordedMailboxGreeting(text) && !isRecordedNoVoicemailGreeting(text) && !isRecordedTextOnlyGreeting(text)) return true;
   if (!END_PUNCTUATION.test(text) || /\?|\.{2,}|\b(?:i(?:'m| am) here|my greeting says|reading|for example)\b/.test(text)) return false;
-  const namedGreeting = /^(?:(?:hi|hello)[.!?, ]+)?(?:you(?:'ve| have) reached|this is|it's|thank you for calling)\b/.test(text);
+  const namedGreeting = /^(?:(?:hi|hello)[.!?, ]+)?(?:you(?:'ve| have) reached|this is|it's|thank(?:s| you) for calling)\b/.test(text);
   const textOption = /\b(?:text me|send (?:me )?(?:a )?text|shoot me (?:a )?text)(?: message)?\b/.test(text);
   const farewell = /\b(?:thank you|thanks|(?:you )?have a (?:good|great|nice|blessed|wonderful|magical|fantastic) day|goodbye|bye(?:-bye)?)[.! ]*$/.test(text) ||
     /\b(?:thank you|thanks)\b.{0,45}\bi look forward to (?:speaking|talking) (?:to|with) you(?: soon)?[.! ]*$/.test(text) ||
     /\b(?:i hope you(?:'re| are) (?:having|enjoying)|hope you have) a (?:good|great|nice|wonderful) day[.! ]*$/.test(text);
-  const invitation = /\bleave (?:me |us )?(?:a |your )?(?:(?:brief|quick|detailed) (?:but detailed )?)?(?:message|voice ?mail|name\b.{0,48}\b(?:(?:phone )?number|(?:a )?(?:brief )?message))\b/.test(text);
-  const officeClosing = /\b(?:(?:someone|one of (?:our|the) (?:team members|agents|staff)) will|(?:i|we)(?: will|'ll)) (?:return your call|get back (?:to|with) you|call you back)\b/.test(text);
+  const invitation = /\bleave (?:me |us )?(?:a |your )?(?:(?:brief|quick|detailed) (?:but detailed )?)?(?:message|voice ?mail|name\b.{0,48}\b(?:(?:phone )?number|(?:a )?(?:brief )?message))\b/.test(text) ||
+    /\bappreciate you leaving (?:me )?(?:a )?(?:message|voice ?mail)\b/.test(text);
+  const officeClosing = /\b(?:(?:someone|one of (?:our|the) (?:team members|agents|staff)) will|(?:i|we)(?: will|'ll)) (?:return your call|get (?:right )?back (?:to|with) you|give you a call back|call you back)\b/.test(text);
+  const completedClosing = farewell ||
+    /\b(?:as soon as possible|as soon as i can|shortly)[.! ]*$/.test(text) ||
+    /\b(?:thanks|thank you) for calling\b.{0,80}[.! ]*$/.test(text);
   const recordedUnavailable = /\b(?:(?:(?:we(?:'re| are)|i(?:'m| am)) )?(?:so )?sorry (?:we |i )?(?:missed your call|(?:am |are )?not able to take your call)|unable to answer|can't come to the phone|en este momento no puedo contestar)\b/.test(text);
   return (namedGreeting && textOption && invitation && farewell) ||
-    (invitation && officeClosing && (namedGreeting || /^(?:please|if you) leave\b/.test(text)) &&
-      (farewell || /\b(?:as soon as possible|as soon as i can)[.! ]*$/.test(text))) ||
+    (invitation && officeClosing && (namedGreeting || /^(?:please|if you) leave\b/.test(text)) && completedClosing) ||
     (recordedUnavailable && invitation && officeClosing && farewell);
 }
 
@@ -123,8 +126,9 @@ export function assessElevenLabsMailboxPermission(value: unknown, secret: string
     const signature = createHmac("sha256", secret).update(`${identity}:${now}`).digest("hex");
     return answer("settle", `${now}.${signature}`);
   }
-  const standaloneCarrierReady = /^(?:at the (?:tone|beep),? please record your message|(?:please )?(?:record|leave) your message (?:at|after) the (?:tone|beep))\b/.test(latest) &&
-    /\b(?:hang up|press (?:one|1|#|pound)|more options|callback number)\b/.test(latest);
+  const carrierReadyText = latest.replace(/^(?:[+\d ()-]{7,}|[a-z][a-z' -]{1,80}) is not available[.! ]+/, "");
+  const standaloneCarrierReady = /^(?:at the (?:tone|beep),? please record your message|(?:please )?(?:record|leave) your message (?:at|after) the (?:tone|beep))\b/.test(carrierReadyText) &&
+    /\b(?:hang up|press (?:one|1|#|pound)|more options|callback number)\b/.test(carrierReadyText);
   const priorCarrierFragment = /^your call has been forwarded to (?:an )?automated (?:voice messaging|voicemail) system[.! ]*$/.test(prior) ||
     /^(?:[+\d ()-]{7,}|[a-z][a-z' -]{1,80}) is not available[.! ]*$/.test(prior) || isPreliminaryUnavailable(prior);
   const carrierReadyAfterFragment = standaloneCarrierReady && priorCarrierFragment;

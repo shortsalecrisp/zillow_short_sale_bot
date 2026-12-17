@@ -133,6 +133,32 @@ test("December 15 organic mailbox variants receive a bounded first-attempt decis
   assert.equal(run([full], { attempt: 2 }).decision, "exit");
 });
 
+test("December 16 complete organic mailbox variants deliver once and remain silent on attempt two", () => {
+  const greetings = [
+    ["Hi. Thanks for calling Chris Example with Example Real Estate and the Example team. Please leave your name and number and a brief message, and I'll get right back to you. Thanks for calling. And remember, Example sells.",
+      { first_name: "Chris", full_name: "Chris Example" }],
+    ["Thank you for calling Peggy at Example Realty. I'm sorry I missed your call, but if you would, please leave your name and number, and I'll give you a call back as soon as I can. Thank you. Bye-bye.",
+      { first_name: "Peggy", full_name: "Peggy Example" }],
+    ["Hi. Thank you for calling Vivian Example. I'm sorry I wasn't able to take your call personally. Please do leave me your name and number, and I will return your call shortly.",
+      { first_name: "Vivian", full_name: "Vivian Example" }],
+    ["Thanks for calling Greg Example with Example Real Estate. Sorry I missed your call. I so appreciate you leaving a message for me, and I'll call you back as soon as I can. Thank you.",
+      { first_name: "Greg", full_name: "Greg Example" }],
+  ] as const;
+  for (const [greeting, identity] of greetings) {
+    const pending = run([greeting], identity);
+    assert.equal(pending.decision, "settle", greeting);
+    assert.equal(run([greeting], { ...identity, wait_token: pending.wait_token }, time + 10_000).decision, "deliver", greeting);
+    assert.equal(run([greeting], { ...identity, attempt: 2 }).decision, "exit", greeting);
+  }
+
+  const fragment = "Your call has been forwarded to an automated voice messaging system.";
+  const combined = "404 555 0100 is not available. At the tone, please record your message. When you've finished recording, you may hang up or press one for more options.";
+  const pending = run([fragment]);
+  assert.equal(pending.decision, "settle");
+  assert.equal(run([fragment, combined], { wait_token: pending.wait_token }, time + 10_000).decision, "deliver");
+  assert.equal(run([fragment, combined], { attempt: 2 }).decision, "exit");
+});
+
 test("completed conditional tone invitation, unavailable mailbox and rejected recording get distinct decisions", () => {
   const tone = "Hi, this is Alex Owner. Thank you for calling. I'm with clients, so if you'd like to leave a message, please do so at the tone, or you can call my main office. Thank you very much and have a great day. Bye-bye.";
   const unconfigured = "I'm sorry. The person you are trying to reach has a voicemail box that has not been set up yet. Please try your call again later. Goodbye.";

@@ -13,6 +13,24 @@ test('Maria explicit all-good decline is terminal only after the service questio
   }
   assert.equal(lib.shouldTreatAsNotInterested(done([turn('agent','Is the audio working?'),turn('user',"We're all good.")])),false);
 });
+test('December 16 live all-good replies close only after Crisp short-sale service context', async()=>{
+  const lib=await import('../src/lib/elevenLabsPostCall');
+  for(const transcript of [
+    [turn('user','Hi, this is Jessica. How can I help you?'),
+      turn('agent','Hi Jessica, this is Maya with Crisp Short Sales. We help with short-sale lender paperwork. I am calling about your listing.'),
+      turn('user',"I'm good to go, but I appreciate the outreach.")],
+    [turn('user','Hello?'),
+      turn('agent','Hi, this is Maya, the AI assistant at Crisp Short Sales. Are you the listing agent for the short-sale listing?'),
+      turn('user',"It's all good.")],
+  ]) {
+    const c=done(transcript);
+    assert.equal(lib.shouldTreatAsNotInterested(c),true);
+    assert.equal(lib.getAuthoritativeTerminalCallResult(c,1),'answered_not_interested');
+  }
+  assert.equal(lib.shouldTreatAsNotInterested(done([
+    turn('agent','Is the audio working?'), turn('user',"It's all good.")
+  ])),false);
+});
 test('Ana IVR echo cannot be promoted to live review; later human pickup survives',async()=>{
   const lib=await import('../src/lib/elevenLabsPostCall');
   const c=done([turn('user','Thank you for calling Benchmark McCabe Mortgage Group. If you know your party extension, dial it now. For Tina dial 43. Dial zero for assistance.'),
