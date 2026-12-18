@@ -1,3 +1,4 @@
+import { createVoiceStartClaimStore } from "./voiceStartClaim";
 import { getAutomaticVoiceRetryTrial, getVoiceRetryTrial, type VoiceRetryTrial } from "./voiceRetryTrial";
 import { readWithSheetsQuota } from "./sheetsReadQuota";
 import axios, { AxiosError } from "axios";
@@ -382,7 +383,7 @@ export async function readFinalReceiptCircuit() {
   return evaluateFinalReceiptCircuit(rows, new Date(), config.voiceQueue.finalReceiptMonitorStartedAt);
 }
 
-async function getVoiceBotRowByNumber(sheets: sheets_v4.Sheets, rowNumber: number): Promise<unknown[]> {
+export async function getVoiceBotRowByNumber(sheets: sheets_v4.Sheets, rowNumber: number): Promise<unknown[]> {
   const response = await readWithSheetsQuota(() => sheets.spreadsheets.values.get({
     spreadsheetId: config.googleSheets.sheetId,
     range: `'${config.googleSheets.tabName.replace(/'/g, "''")}'!A${rowNumber}:AP${rowNumber}`,
@@ -1089,6 +1090,18 @@ function buildRecoveredCallMetadata(
   };
 }
 
+async function clearResolvedSharedVoiceClaim(sheets: sheets_v4.Sheets, metadata: CallMetadata, marker: VoiceCallStartUncertainMarker) {
+  if (!sheets.spreadsheets.developerMetadata) return;
+  try {
+    await createVoiceStartClaimStore(sheets.spreadsheets, config.googleSheets.sheetId).releaseResolved(
+      { phone: metadata.requestedPhone, rowNumber: marker.rowNumber, attempt: marker.callAttemptNumber },
+      marker.callStartRequestId,
+    );
+  } catch {
+    logger.warn("Shared voice start claim retained after receipt reconciliation", { rowNumber: marker.rowNumber });
+  }
+}
+
 export async function reconcileUncertainVoiceCallStarts(
   sheets: sheets_v4.Sheets,
   rows: Array<{ rowNumber: number; values: unknown[] }>,
@@ -1165,6 +1178,7 @@ export async function reconcileUncertainVoiceCallStarts(
           if (normalizeString(after[resultColumn - 1]) !== "provider_destination_blocked" ||
               [29, 30, 31].some(i => normalizeString(after[i])) ||
               normalizePhoneToE164(after[2]) !== metadata.requestedPhone) throw new Error("Transport hold readback mismatch");
+          await clearResolvedSharedVoiceClaim(sheets, metadata, marker);
           continue;
         }
         const replacementWrites = buildVoiceSafeReplacementWrites(
@@ -1181,6 +1195,16 @@ export async function reconcileUncertainVoiceCallStarts(
         logger.warn("No exact provider receipt; uncertain start remains held without retry", { rowNumber: row.rowNumber });
         continue;
       }
+      if (receipt.status === "definitive_failure") {
+        await clearResolvedSharedVoiceClaim(sheets, metadata, marker);
+      } else {
+        const current = await getVoiceBotRowByNumber(sheets, row.rowNumber);
+        if (normalizePhoneToE164(current[2]) === metadata.requestedPhone &&
+            normalizeString(current[resultColumn - 1]) === "call_start_reconciled" &&
+            parseVoiceCallStartUncertainMarker(current[41])?.callStartRequestId === marker.callStartRequestId) {
+          await clearResolvedSharedVoiceClaim(sheets, metadata, marker);
+        }
+      }
       reconciled += 1;
     } catch (error) {
       logger.warn("Delayed call-start receipt reconciliation failed; row remains paused", {
@@ -1194,9 +1218,10 @@ export async function reconcileUncertainVoiceCallStarts(
   return reconciled;
 }
 
-async function postStartCall(candidate: VoiceQueueCandidate): Promise<unknown> {
+type QueueStartResponse = { callStartRequestId?: string };
+async function postStartCall(candidate: VoiceQueueCandidate): Promise<QueueStartResponse> {
   const url = `${config.baseUrl}/start-call`;
-  const response = await axios.post(url, buildStartCallPayload(candidate), {
+  const response = await axios.post<QueueStartResponse>(url, buildStartCallPayload(candidate), {
     // The provider call may use its full 45-second timeout, perform bounded
     // receipt reconciliation, and make one receipt-proven safe retry.
     timeout: 120_000,
@@ -1527,12 +1552,36 @@ async function processVoiceQueueUnlocked(options: { dryRun?: boolean; now?: Date
     try {
       const startCallResult = await postStartCall(refreshedCandidate);
       await markVoiceBotAttemptStarted(sheets, refreshedValues, refreshedCandidate, startNow);
+      if (startCallResult.callStartRequestId) {
+        const sentIndex = refreshedCandidate.callAttemptNumber === 2 ? 39 : 32;
+        try {
+          const after = await getVoiceBotRowByNumber(sheets, refreshedCandidate.rowNumber);
+          if (normalizePhoneToE164(after[2]) === refreshedCandidate.phone &&
+              Math.abs((parseVoiceBotDate(currentPhoneVoiceRow(after)[sentIndex])?.getTime() ?? 0) - startNow.getTime()) < 1000) {
+            await createVoiceStartClaimStore(sheets.spreadsheets, config.googleSheets.sheetId).releaseResolved(
+              { phone: refreshedCandidate.phone, rowNumber: refreshedCandidate.rowNumber, attempt: refreshedCandidate.callAttemptNumber },
+              startCallResult.callStartRequestId,
+            );
+          } else {
+            logger.warn("Shared voice start claim retained after Sheet readback changed", { rowNumber: refreshedCandidate.rowNumber });
+          }
+        } catch {
+          logger.warn("Shared voice start claim retained after settlement error", { rowNumber: refreshedCandidate.rowNumber });
+        }
+      }
       queuedCalls.push(candidateSummary(refreshedCandidate));
       logger.info("Voice queue call started", {
         ...candidateSummary(refreshedCandidate),
         startCallResult,
       });
     } catch (error) {
+      const responseCode = error instanceof AxiosError ? error.response?.data?.error : undefined;
+      if (["shared_voice_start_held", "shared_voice_start_unavailable", "shared_voice_start_row_changed"].includes(responseCode)) {
+        logger.info("Voice queue skipped without consuming another attempt", {
+          rowNumber: refreshedCandidate.rowNumber, reason: responseCode,
+        });
+        return;
+      }
       const uncertainPayload = getCallStartUncertainPayload(error);
       const fieldsWritten = uncertainPayload
         ? await markVoiceBotAttemptStartUncertain(sheets, refreshedValues, refreshedCandidate, startNow, {
@@ -1544,6 +1593,22 @@ async function processVoiceQueueUnlocked(options: { dryRun?: boolean; now?: Date
             agentTimeZone: refreshedCandidate.agentTimeZone,
           })
         : await markVoiceBotAttemptStartFailed(sheets, refreshedValues, refreshedCandidate, startNow, error);
+      const rejectedRequest = error instanceof AxiosError ? error.response?.data?.rejectedSharedStartRequestId : undefined;
+      if (!uncertainPayload && typeof rejectedRequest === "string") {
+        try {
+          const after = await getVoiceBotRowByNumber(sheets, refreshedCandidate.rowNumber);
+          const resultIndex = refreshedCandidate.callAttemptNumber === 2 ? 40 : 33;
+          if (normalizePhoneToE164(after[2]) === refreshedCandidate.phone &&
+              normalizeString(after[resultIndex]) === "call_start_failed" &&
+              Math.abs((parseVoiceBotDate(after[resultIndex - 1])?.getTime() ?? 0) - startNow.getTime()) < 1000) {
+            await createVoiceStartClaimStore(sheets.spreadsheets, config.googleSheets.sheetId).releaseResolved(
+              { phone: refreshedCandidate.phone, rowNumber: refreshedCandidate.rowNumber, attempt: refreshedCandidate.callAttemptNumber }, rejectedRequest,
+            );
+          }
+        } catch {
+          logger.warn("Shared voice start claim retained after rejected-start settlement error", { rowNumber: refreshedCandidate.rowNumber });
+        }
+      }
       logger.error("Voice queue call start failed", {
         ...candidateSummary(refreshedCandidate),
         fieldsWritten,

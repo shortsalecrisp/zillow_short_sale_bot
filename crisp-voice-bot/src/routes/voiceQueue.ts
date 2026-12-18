@@ -1,3 +1,5 @@
+import { getGoogleSheetsClient } from "../lib/googleSheets";
+import { createVoiceStartClaimStore, VOICE_START_GUARD_VERSION } from "../lib/voiceStartClaim";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { config } from "../lib/config";
 import { processVoiceQueue, readFinalReceiptCircuit } from "../lib/voiceQueue";
@@ -14,6 +16,21 @@ router.get("/final-receipts/status", async (req: Request, res: Response, next: N
   }
   try { res.json({ ok: true, finalReceiptCircuit: await readFinalReceiptCircuit() }); }
   catch (error) { next(error); }
+});
+
+// A synthetic shared-store race. No lead row, phone number, or outbound provider is used.
+router.post("/start-guard/probe", async (req: Request, res: Response) => {
+  const token = config.googleAppsScript.token;
+  if (!token || req.header("X-Crisp-Token")?.trim() !== token) {
+    res.status(401).json({ ok: false, error: "unauthorized" }); return;
+  }
+  try {
+    const sheets = await getGoogleSheetsClient();
+    const proof = await createVoiceStartClaimStore(sheets.spreadsheets, config.googleSheets.sheetId).probe();
+    res.status(proof.ok ? 200 : 503).json({ ...proof, guard: VOICE_START_GUARD_VERSION, outboundProviderCalled: false });
+  } catch {
+    res.status(503).json({ ok: false, guard: VOICE_START_GUARD_VERSION, outboundProviderCalled: false, error: "probe_unavailable" });
+  }
 });
 
 router.post("/reconcile-reviewed-identity", async (req: Request, res: Response, next: NextFunction) => {

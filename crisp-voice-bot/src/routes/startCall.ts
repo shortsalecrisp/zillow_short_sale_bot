@@ -1,3 +1,8 @@
+import { AxiosError } from "axios";
+import { getGoogleSheetsClient } from "../lib/googleSheets";
+import { getInboundQuietGate } from "../lib/voiceSafety";
+import { getVoiceBotCallCandidateFromRowValues, getVoiceBotRowByNumber, hasVoiceQueueDispatchHeadroom } from "../lib/voiceQueue";
+import { createVoiceStartClaimStore, type VoiceStartClaim, type VoiceStartClaimStore } from "../lib/voiceStartClaim";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { saveInitialCallState } from "../lib/callState";
 import { getStartCallWindowBlockReason } from "../lib/callWindowGuard";
@@ -248,6 +253,43 @@ router.post("/", async (req: Request, res: Response, next: NextFunction) => {
       providerProofCall: payload.providerProofCall,
     };
 
+    let sharedStart: { store: VoiceStartClaimStore; claim: VoiceStartClaim; requestId: string; startedAt: number } | undefined;
+    if (config.voiceProvider === "elevenlabs" && !config.testMode) {
+      try {
+        const sheets = await getGoogleSheetsClient();
+        const store = createVoiceStartClaimStore(sheets.spreadsheets, config.googleSheets.sheetId);
+        const reservation = await store.acquire({ phone: dialedPhone, rowNumber: payload.rowNumber, attempt: metadata.callAttemptNumber });
+        if (reservation.status !== "won") {
+          logger.warn("Shared voice start guard refused dispatch", { rowNumber: payload.rowNumber, reason: reservation.status });
+          res.status(reservation.status === "held" ? 409 : 503).json({ ok: false, error: `shared_voice_start_${reservation.status}` });
+          return;
+        }
+        sharedStart = { store, ...reservation };
+        metadata.callStartRequestId = reservation.requestId;
+        // Re-read after acquiring. A late request must not dial an old row after its previous owner settled and released.
+        if (!payload.providerProofCall) {
+          const row = await getVoiceBotRowByNumber(sheets, payload.rowNumber);
+          const now = new Date();
+          const candidate = getVoiceBotCallCandidateFromRowValues(payload.rowNumber, row, now);
+          if (!candidate || candidate.phone !== dialedPhone || candidate.callAttemptNumber !== metadata.callAttemptNumber ||
+              candidate.callWindow !== payload.scheduledWindow || candidate.agentTimeZone !== payload.agentTimeZone ||
+              candidate.listingAddress !== payload.listingAddress || !hasVoiceQueueDispatchHeadroom(candidate, now) ||
+              (await getInboundQuietGate(sheets, dialedPhone, now)).blocked ||
+              !hasVoiceQueueDispatchHeadroom(candidate, new Date())) {
+            await store.release(reservation.claim);
+            res.status(409).json({ ok: false, error: "shared_voice_start_row_changed" });
+            return;
+          }
+        }
+      } catch {
+        // No provider call was attempted. Only release an explicitly acquired claim.
+        if (sharedStart) await sharedStart.store.release(sharedStart.claim).catch(() => false);
+        logger.warn("Shared voice start guard preflight unavailable", { rowNumber: payload.rowNumber });
+        res.status(503).json({ ok: false, error: "shared_voice_start_unavailable" });
+        return;
+      }
+    }
+
     logger.info("Starting outbound call attempt", {
       rowNumber: payload.rowNumber,
       providedPhone: payload.phone,
@@ -266,6 +308,11 @@ router.post("/", async (req: Request, res: Response, next: NextFunction) => {
           metadata,
         });
 
+        if (sharedStart && !elevenLabsResponse.conversation_id?.startsWith("conv_")) {
+          // No usable acceptance receipt: retain the shared claim and let the existing
+          // uncertain-start reconciler look up this exact request instead of redialing.
+          throw new Error("ElevenLabs call start response did not identify the conversation");
+        }
         res.status(202).json({
           ok: true,
           provider: "elevenlabs",
@@ -273,6 +320,7 @@ router.post("/", async (req: Request, res: Response, next: NextFunction) => {
           requestedPhone: payload.phone,
           dialedPhone,
           rowNumber: payload.rowNumber,
+          ...(sharedStart ? { callStartRequestId: sharedStart.requestId } : {}),
           elevenLabs: {
             conversationId: elevenLabsResponse.conversation_id,
             sipCallId: elevenLabsResponse.sip_call_id,
@@ -285,19 +333,22 @@ router.post("/", async (req: Request, res: Response, next: NextFunction) => {
           rowNumber: payload.rowNumber,
           message: error instanceof Error ? error.message : String(error),
         });
+        const uncertain = isElevenLabsCallStartUncertainError(error);
+        const status = error instanceof AxiosError ? error.response?.status : undefined;
+        const rejected = !uncertain && status !== undefined && [400, 401, 403, 404, 422, 429].includes(status);
         res.status(502).json({
           ok: false,
           provider: "elevenlabs",
           error: "ElevenLabs outbound call failed",
           message: error instanceof Error ? error.message : String(error),
-          ...(isElevenLabsCallStartUncertainError(error)
+          ...(uncertain || (sharedStart && !rejected)
             ? {
                 callStartUncertain: true,
-                callStartRequestId: error.callStartRequestId,
-                requestStartedAtUnixSecs: error.requestStartedAtUnixSecs,
-                callAttemptNumber: error.callAttemptNumber,
+                callStartRequestId: uncertain ? error.callStartRequestId : sharedStart!.requestId,
+                requestStartedAtUnixSecs: uncertain ? error.requestStartedAtUnixSecs : sharedStart!.startedAt,
+                callAttemptNumber: metadata.callAttemptNumber,
               }
-            : {}),
+            : sharedStart && rejected ? { rejectedSharedStartRequestId: sharedStart.requestId } : {}),
         });
         return;
       }

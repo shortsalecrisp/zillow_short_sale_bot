@@ -1,3 +1,4 @@
+import { VOICE_START_GUARD_VERSION } from "./lib/voiceStartClaim";
 import express, { type ErrorRequestHandler, type NextFunction, type Request, type Response } from "express";
 import { getConfiguredCallWindows } from "./lib/callWindowGuard";
 import { config } from "./lib/config";
@@ -109,6 +110,10 @@ app.get("/experiment-status", (_req: Request, res: Response) => {
       alertSentAt: providerCircuit.alertSentAt,
       resetAt: providerCircuit.resetAt,
       resetReason: providerCircuit.resetReason,
+    },
+    sharedStartGuard: {
+      version: VOICE_START_GUARD_VERSION,
+      enforced: config.voiceProvider === "elevenlabs" && !config.testMode,
     },
     finalReceiptCircuit: {
       enforced: true,

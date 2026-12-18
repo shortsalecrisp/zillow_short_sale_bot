@@ -575,7 +575,7 @@ export async function placeElevenLabsOutboundCall(params: {
   const placeWithTimeoutRecovery = async (retryCount: number): Promise<ElevenLabsOutboundCallResponse> => {
     const attemptMetadata: CallMetadata = {
       ...metadata,
-      callStartRequestId: `${metadata.rowNumber}-${metadata.callAttemptNumber}-${randomUUID()}`,
+      callStartRequestId: metadata.callStartRequestId ?? `${metadata.rowNumber}-${metadata.callAttemptNumber}-${randomUUID()}`,
     };
     const body = buildElevenLabsOutboundCallBody({
       agentId,
