@@ -4,6 +4,43 @@ import {smsHarness} from './helpers/sms_core_harness.mjs';
 
 const backupReply = "Totally understand. Glad you already have help on it. If anything changes or the file stalls, please keep me in mind. I'm happy to be backup.";
 
+test('working with Crisp on this listing alerts the owner and stops bot replies', () => {
+  for (const message of [
+    "It’s me Yoni. We’re already working together on this one!",
+    "Hi Yoni, I'm already working with you on this listing. Can you email me an update?",
+    "We've been working with Crisp on this file. It's now under contract.",
+  ]) {
+    const h = smsHarness({auto_reply_count: 3});
+    const result = h.incoming(message, {messageId: 'relationship-inbound'});
+    assert.equal(result.should_reply, false);
+    assert.equal(result.reply_text, '');
+    assert.equal(h.state.human_override, 'TRUE');
+    assert.equal(h.state.handoff_flag, 'TRUE');
+    assert.equal(h.state.mailshake_status, 'R');
+    assert.equal(h.effects.length, 1);
+    assert.equal(h.effects[0].type, 'handoff');
+    assert.equal(h.effects[0].reason, 'EXISTING CRISP CLIENT');
+    assert.equal(h.incoming(message, {messageId: 'relationship-inbound'}).should_reply, false);
+    assert.equal(h.effects.length, 1);
+    assert.equal(h.incoming('What is your fee?').should_reply, false);
+  }
+});
+
+test('ambiguous collaboration and opt-outs do not trigger a new relationship handoff', () => {
+  const h = smsHarness();
+  for (const message of [
+    "We're already working together with another negotiator on this listing.",
+    "We're already working together on a different listing.",
+    "We're already working together on this one?",
+    "If we're already working together on this one, can you check?",
+    "We're looking forward to working together on this listing.",
+  ]) {
+    assert.equal(h.evaluate(`isCurrentListingCrispRelationshipSignal_(${JSON.stringify(message)})`), false);
+  }
+  assert.equal(h.incoming("We're already working together on this one. Stop.").should_reply, false);
+  assert.equal(h.effects.length, 0);
+});
+
 for (const text of [
   'I already have a negotiator.',
   'We already have a processor handling it.',

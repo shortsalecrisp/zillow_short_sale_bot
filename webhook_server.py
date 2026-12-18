@@ -7125,6 +7125,20 @@ def _sms_is_courtesy_information_acknowledgment(value: Any) -> bool:
     )
 
 
+def _sms_is_current_listing_crisp_relationship(text: str) -> bool:
+    # In a listing thread, first-person "working together on this one" includes the recipient.
+    return bool(re.search(
+        r"(?:^|[.!;,]\s+)(?:(?:hi|hey) yoni,?\s+)?"
+        r"(?:we(?:'re| are| have been|'ve been)|i(?:'m| am| have been|'ve been))\s+"
+        r"(?:(?:already|currently)\s+)?working\s+"
+        r"(?:together(?:\s+with\s+(?:you|yoni|crisp(?: short sales?)?))?"
+        r"|with\s+(?:you|yoni|crisp(?: short sales?)?))\s+on\s+"
+        r"(?:this|the same)(?:\s+(?:one|listing|file|property|deal|short[- ]sale))?"
+        r"(?=\s*(?:[.!;,]|$))",
+        text,
+    ))
+
+
 def _sms_is_existing_crisp_relationship(value: Any) -> bool:
     text = _sms_normalize_whitespace(value).lower()
     patterns = [
@@ -8448,7 +8462,7 @@ def _sms_fast_decision(
             ),
         )
 
-    if _sms_is_listing_status_update(t):
+    if _sms_is_listing_status_update(t) and not _sms_is_current_listing_crisp_relationship(t):
         return _sms_decision(
             reply_text=SMS_LISTING_STATUS_UPDATE_REPLY,
             lead_status="R",
@@ -8602,6 +8616,13 @@ def _sms_fast_decision(
             block_reply=True,
             preserve_existing_state=True,
             reason="Human override enabled - inbound recorded only",
+        )
+
+    if _sms_is_current_listing_crisp_relationship(t):
+        return _sms_decision(
+            lead_status="R", handoff_needed=True, alert_needed=True, block_reply=True,
+            handoff_type="EXISTING CRISP CLIENT",
+            reason="Agent says Crisp/Yoni is already working with them on this listing",
         )
 
     if _sms_is_categorical_buyer_fee_rejection(t):

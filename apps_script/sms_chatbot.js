@@ -1316,7 +1316,7 @@ function handleIncomingSmsCore_(body, queueCreatedMs) {
   // Resolve direct questions and explicit requests before generic decline or
   // already-covered language. This prevents a leading "I handle it" clause
   // from hiding the agent's actual question later in the same message.
-  if (isIdentityResendSignal_(inboundText)) {
+  if (ruleResult.handoff_type !== "EXISTING CRISP CLIENT" && isIdentityResendSignal_(inboundText)) {
     const replyText = buildIdentityResendReply_(currentRowObj);
 
     updateRowFields_(sheet, row, {
@@ -3301,6 +3301,13 @@ function fileDiscoveryDecision_(text, rowObj, lastOutbound) {
 function applyFastRules_(text, rowObj, receivedAt, priorityNow) {
   const t = normalizeWhitespace_(String(text || "").toLowerCase());
   const lastOutbound = normalizeWhitespace_(String(rowObj && rowObj[HEADERS.last_outbound_text] || ""));
+
+  if (isCurrentListingCrispRelationshipSignal_(t) && !isOptOutSignal_(t)) {
+    return Object.assign(buildManualHandoffDecision_(
+      "Agent says Crisp/Yoni is already working with them on this listing",
+      "EXISTING CRISP CLIENT"
+    ), {lead_status: "R", call_booking_status: "interested_no_call"});
+  }
 
   if (isCourtesyInformationAcknowledgmentSignal_(t)) {
     return {
@@ -5331,6 +5338,12 @@ function isClientConsultationInterestSignal_(text) {
 
 function buildClientConsultationInterestReply_() {
   return "That makes sense. I handle the lender paperwork, calls, follow-up, and negotiations through approval, with no fee to you or the seller. I'm happy to speak with either of you whenever you're ready.";
+}
+
+function isCurrentListingCrispRelationshipSignal_(text) {
+  const t = normalizeWhitespace_(String(text || "").toLowerCase()).replace(/\u2019/g, "'");
+  // In a listing thread, first-person "working together on this one" includes the recipient.
+  return /(?:^|[.!;,]\s+)(?:(?:hi|hey) yoni,?\s+)?(?:we(?:'re| are| have been|'ve been)|i(?:'m| am| have been|'ve been))\s+(?:(?:already|currently)\s+)?working\s+(?:together(?:\s+with\s+(?:you|yoni|crisp(?: short sales?)?))?|with\s+(?:you|yoni|crisp(?: short sales?)?))\s+on\s+(?:this|the same)(?:\s+(?:one|listing|file|property|deal|short[- ]sale))?(?=\s*(?:[.!;,]|$))/.test(t);
 }
 
 function isExistingCrispRelationshipSignal_(text) {
