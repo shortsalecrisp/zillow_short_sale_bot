@@ -353,6 +353,25 @@ test("scheduled no-start recovery ignores current schedules, handoffs, and histo
   assert.equal(getScheduledVoiceNoStartRecoveryPlan(6188, values, now), undefined);
 });
 
+test("scheduled retry recovery requires a retryable first attempt", async () => {
+  const { getScheduledVoiceNoStartRecoveryPlan } = await import("../src/lib/voiceQueue");
+  const now = new Date("2026-10-16T12:00:00.000Z");
+  const values = scheduledRow("2026-10-14T14:00:00.000Z", {
+    call1SentAt: "2026-10-14T19:01:00.000Z",
+    scheduledFor: "2026-10-15T13:15:00.000Z",
+  });
+  values[29] = "yes";
+  values[30] = "voice_call_2_due";
+
+  for (const result of ["apparent_human_early_exit", "", "call_start_receipt_missing"]) {
+    values[33] = result;
+    assert.equal(getScheduledVoiceNoStartRecoveryPlan(6188, values, now), undefined);
+  }
+
+  values[33] = "voicemail_reached";
+  assert.equal(getScheduledVoiceNoStartRecoveryPlan(6188, values, now)?.callAttemptNumber, 2);
+});
+
 test("a stale first-attempt timestamp without a receipt stays held, never authorizing a duplicate", async () => {
   const { getVoiceBotCallCandidateFromRowValues, isStaleVoiceBotStartWithoutReceipt } = await import("../src/lib/voiceQueue");
   const values = scheduledRow("", {
