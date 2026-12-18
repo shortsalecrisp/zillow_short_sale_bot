@@ -111,3 +111,18 @@ test("transcript metrics measure the property question, explanation and transfer
     assert.equal(complete.handoffEvidence.transferCompleted, false);
   }
 });
+
+test("the short-opener trial assigns an exact first-attempt phone and is time bounded", async () => {
+  const { selectShortOpeningPilot } = await import("../src/lib/elevenLabs");
+  const date = new Date("2026-12-21T16:00:00Z");
+  const metadata = { rowNumber: 500, fullName: "Pat Synthetic", callAttemptNumber: 1,
+    requestedPhone: "+12025550100", dialedPhone: "202-555-0100", scheduledWindow: "reach_morning_v1", testMode: false };
+  const arm = selectShortOpeningPilot(metadata, date);
+  assert.ok(arm === "control" || arm === "short");
+  assert.equal(selectShortOpeningPilot({ ...metadata, rowNumber: 599 }, date), arm);
+  assert.equal(selectShortOpeningPilot({ ...metadata, callAttemptNumber: 2 }, date), "outside");
+  assert.equal(selectShortOpeningPilot({ ...metadata, dialedPhone: "202-555-0110" }, date), "outside");
+  assert.equal(selectShortOpeningPilot({ ...metadata, testMode: true }, date), "outside");
+  assert.equal(selectShortOpeningPilot(metadata, new Date("2026-12-21T04:59:59Z")), "outside");
+  assert.equal(selectShortOpeningPilot(metadata, new Date("2027-01-23T05:00:00Z")), "outside");
+});

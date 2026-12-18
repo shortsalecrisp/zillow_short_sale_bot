@@ -1,5 +1,5 @@
 import axios, { AxiosError, type AxiosInstance } from "axios";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { config } from "./config";
 import { rememberElevenLabsCallContext } from "./elevenLabsCallContext";
 import { VOICE_CONVERSATION_POLICY_VERSION, VOICE_RETURN_NUMBER_SPOKEN } from "./elevenLabsConversationPolicy";
@@ -437,6 +437,18 @@ function resolveElevenLabsOpener(metadata: CallMetadata, assistantName: string) 
   });
 }
 
+export function selectShortOpeningPilot(metadata: CallMetadata, now = new Date()): "outside" | "control" | "short" {
+  const phone = String(metadata.requestedPhone ?? "").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+  if (metadata.testMode !== false || metadata.callAttemptNumber !== 1 ||
+      !/^[2-9]\d{9}$/.test(phone) || metadata.dialedPhone?.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "") !== phone ||
+      !["reach_morning_v1", "reach_afternoon_v1"].includes(metadata.scheduledWindow ?? "") ||
+      !(now.getTime() >= Date.parse("2026-12-21T05:00:00Z") && now.getTime() < Date.parse("2027-01-23T05:00:00Z"))) {
+    return "outside";
+  }
+  const bucket = createHash("sha256").update("maya-r40-short-opening-v1:" + phone).digest()[0];
+  return bucket < 128 ? "short" : "control";
+}
+
 export function buildElevenLabsOutboundCallBody(params: {
   agentId: string;
   agentPhoneNumberId: string;
@@ -464,6 +476,7 @@ export function buildElevenLabsOutboundCallBody(params: {
     assistantName: voiceVariant.assistantName,
     voiceVariant: voiceVariant.key,
     voiceName: voiceVariant.voiceName,
+    shortOpeningPilotArm: selectShortOpeningPilot(params.metadata),
     openerVariant: openerVariant.key,
     openerVariantLabel: openerVariant.label,
     openerScript: openerVariant.script,

@@ -5,7 +5,7 @@ import {applyOutreachPrompt,previousBusinessPrompt,opening,bridge,invitation,lis
 import {extractPrompt,sha256} from '../src/scripts/syncElevenLabsPromptOnly.mjs';
 import {APPROVED_FEE} from '../src/scripts/elevenLabsFeePrompt.mjs';
 
-const approved=extractPrompt(await readFile(new URL('../docs/elevenlabs-agent-prompt.md',import.meta.url),'utf8'));
+const approved=extractPrompt(await readFile(new URL('../docs/elevenlabs-agent-prompt-r39.md',import.meta.url),'utf8'));
 const old=previousBusinessPrompt(approved);
 const bare='Is {{streetAddress}} your listing?';
 const screen='Hi, {{assistantName}} with Crisp Short Sales. '+bare;
@@ -58,4 +58,31 @@ test('reapplication, missing mirrors and unverified business edits fail before a
   const drift=fixture();
   drift.workflow.nodes.opening_listener.conversation_config.agent.prompt.prompt='stale';
   assert.throws(()=>applyOutreachPrompt(drift));
+});
+
+test('R40 keeps the control wording and tests only the approved short opener and help question', async () => {
+  const { applyCallReviewPrompt, shortOpening, shortBridge } = await import('../src/scripts/elevenLabsCallReviewR40.mjs');
+  const source = applyOutreachPrompt(fixture());
+  // Provider mirrors use quoted direct speech rather than bare test-fixture lines.
+  const nodes = source.workflow.nodes;
+  for (const name of ['opening_listener', 'short_listing_recovery']) {
+    const prompt = nodes[name].conversation_config.agent.prompt;
+    prompt.prompt = prompt.prompt.split('\n').map(line => line === opening ? '"' + opening + '"' : line).join('\n');
+  }
+  nodes.main_conversation.additional_prompt = nodes.main_conversation.additional_prompt.split('\n')
+    .map(line => line === opening ? '"' + opening + '"' : line).join('\n');
+  source.conversation_config.agent.dynamic_variables = { dynamic_variable_placeholders: { firstName: 'Pat' } };
+  source.workflow.nodes.callback_after_unavailable = {additional_prompt:
+    'If the caller has not chosen another next step, say once: "He isn\'t available right now. Would you like me to request a callback?" Then wait. Only a clear yes to that callback offer allows asking their preferred time.'};
+  const updated = applyCallReviewPrompt(source, APPROVED_FEE);
+  const root = updated.conversation_config.agent.prompt.prompt;
+  assert(root.includes(opening) && root.includes(bridge));
+  assert(root.includes(shortOpening) && root.includes(shortBridge));
+  assert(root.includes('{{shortOpeningPilotArm}} equals short'));
+  assert(root.includes('A tool error, timeout, missing result, or declined check cannot authorize a transfer.'));
+  assert.equal(updated.conversation_config.agent.dynamic_variables.dynamic_variable_placeholders.shortOpeningPilotArm, 'outside');
+  assert(!('shortOpeningPilotArm' in source.conversation_config.agent.dynamic_variables.dynamic_variable_placeholders));
+  assert.deepEqual(updated.workflow.edges, source.workflow.edges);
+  assert.deepEqual(updated.workflow.nodes.mailbox, source.workflow.nodes.mailbox);
+  assert.throws(() => applyCallReviewPrompt(updated, APPROVED_FEE));
 });

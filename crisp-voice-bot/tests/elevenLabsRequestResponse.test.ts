@@ -62,16 +62,16 @@ test("accepted availability cannot revive stale consent after a question or canc
   assert.match(nextAction, /human takeover blocks the connection/);
 });
 
-test("all expected unavailable outcomes share a neutral permission-first callback contract", () => {
+test("all unavailable outcomes tell the caller what happened and wait for an explicit choice", () => {
   const expected = buildElevenLabsLiveTransferResponse("declined").nextAction;
   for (const status of ["declined", "timeout", "call_failed"] as const) {
     const { nextAction } = buildElevenLabsLiveTransferResponse(status);
     assert.equal(nextAction, expected);
     assert.match(nextAction, /could not be completed now; do not call transfer_to_number or retry the availability tool/);
     assert.match(nextAction, /already chosen a next action, honor that choice without offering a different one/);
-    assert.match(nextAction, /when no question or stop request is pending, ask once: I couldn't connect with Yoni right now\. Would you like to request a callback\? Then listen/);
-    assert.match(nextAction, /Only an explicit callback request or an unambiguous direct answer to that current callback offer permits callback_requested/);
-    assert.match(nextAction, /intervening question or correction makes the old offer no longer current/);
+    assert.match(nextAction, /when no question or stop request is pending, say once: I couldn't reach Yoni right now\. Then wait for the caller to choose/);
+    assert.match(nextAction, /Only an explicit callback request permits callback_requested/);
+    assert.match(nextAction, /Answer an intervening question or correction first/);
     assert.match(nextAction, /do not treat a later bare yes as callback consent without clarifying its meaning/);
     assert.match(nextAction, /Use only the caller's requested timing; leave timing unspecified when they gave none/);
     assert.match(nextAction, /Do not invent ASAP, promise a text or a callback, or say an appointment is booked/);

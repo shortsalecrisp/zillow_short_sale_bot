@@ -83,6 +83,7 @@ type PerformanceConversation = {
   has_audio?: boolean;
   has_user_audio?: boolean;
   has_response_audio?: boolean;
+  conversation_initiation_client_data?: { dynamic_variables?: Record<string, unknown> };
   phone_call?: {
     sip_call_id?: string | null;
     [key: string]: unknown;
@@ -714,6 +715,10 @@ export function buildVoicePerformanceLog(input: BuildVoicePerformanceLogInput): 
         ? (input.conversation.metadata.features_usage as { voicemail_detection?: { used?: boolean } }).voicemail_detection?.used ?? null
         : null,
     },
+    shortOpeningPilotArm: input.metadata.testMode === false && input.metadata.callAttemptNumber === 1 &&
+      input.conversation.status === "done" && productionRelease?.releaseId.endsWith("_r40")
+      ? (["short", "control"].includes(String(input.conversation.conversation_initiation_client_data?.dynamic_variables?.shortOpeningPilotArm))
+        ? input.conversation.conversation_initiation_client_data?.dynamic_variables?.shortOpeningPilotArm : null) : null,
     voicemailEvidence: {
       nativeInvocation: voicemailToolCalls.length > 0 || voicemailToolResults.length > 0,
       nativeError: voicemailToolResults.some(tool => tool.is_error === true),

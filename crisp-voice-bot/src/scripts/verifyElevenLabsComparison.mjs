@@ -179,6 +179,18 @@ export const R39_PRODUCTION = {
   ],
 };
 
+export const R40_PRODUCTION = {
+  ...R39_PRODUCTION,
+  cohort: 'maya_v4_production_20261218_r40',
+  startedAt: '2026-12-18T20:01:44.876Z',
+  sharedHash: '914e6fe181d21b43a707949d9d7dcd20e50adb96eb51d44d1ea8efc96f22bf1c',
+  workflowHash: '672fccf5f16a3ba8017b30f6888f8b8bfb1037519368058e6336cc2e51d406d9',
+  arms: [
+    { ...R39_PRODUCTION.arms[0], versionId: 'agtvrsn_1901ma5bxq24frksqp1bk19h8z1a' },
+    { ...R39_PRODUCTION.arms[1], versionId: 'agtvrsn_3801ma5by0zdf7bbqbt1bz1bevzm' },
+  ],
+};
+
 export const canonical = value => Array.isArray(value) ? value.map(canonical)
   : value && typeof value === 'object'
     ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
@@ -351,7 +363,7 @@ export function validateComparison(agents, allocation, expected = R28_COMPARISON
   return validatePinnedAllocation(agents, allocation, expected, [50, 50]);
 }
 
-export function validateV4Production(agents, allocation, expected = R39_PRODUCTION) {
+export function validateV4Production(agents, allocation, expected = R40_PRODUCTION) {
   return { ...validatePinnedAllocation(agents, allocation, expected, [0, 100]), mode: 'v4_production',
     productionStartedAt: '2026-11-25T17:40:58.963Z', comparisonEndedAt: '2026-11-25T17:40:58.101Z' };
 }
@@ -529,7 +541,7 @@ function validatePinnedAllocation(agents, allocation, expected, percentages) {
     'Complete provider branch allocation required');
   const active = results.filter(branch => !branch.is_archived && branch.current_live_percentage > 0);
   assert.equal(active.length, percentages.filter(value => value > 0).length, 'Unexpected live branch allocation');
-  const usesMailboxReadbackDefaults = [R35_PRODUCTION.cohort, R36_PRODUCTION.cohort, R37_PRODUCTION.cohort, R38_PRODUCTION.cohort, R39_PRODUCTION.cohort].includes(expected.cohort) &&
+  const usesMailboxReadbackDefaults = [R35_PRODUCTION.cohort, R36_PRODUCTION.cohort, R37_PRODUCTION.cohort, R38_PRODUCTION.cohort, R39_PRODUCTION.cohort, R40_PRODUCTION.cohort].includes(expected.cohort) &&
     percentages[0] === 0 && percentages[1] === 100;
   const bodies = [];
   const arms = agents.map((agent, index) => {
@@ -544,8 +556,8 @@ function validatePinnedAllocation(agents, allocation, expected, percentages) {
     const reconciledResponseDefaults = [];
     const body = usesMailboxReadbackDefaults ? comparisonV4MailboxReleaseBody(agent, {
       matched: reconciledResponseDefaults,
-      reconcileR37Conditions: [R37_PRODUCTION.cohort, R38_PRODUCTION.cohort, R39_PRODUCTION.cohort].includes(expected.cohort),
-      reconcileDecember18Readback: [R37_PRODUCTION.cohort, R38_PRODUCTION.cohort, R39_PRODUCTION.cohort].includes(expected.cohort),
+      reconcileR37Conditions: [R37_PRODUCTION.cohort, R38_PRODUCTION.cohort, R39_PRODUCTION.cohort, R40_PRODUCTION.cohort].includes(expected.cohort),
+      reconcileDecember18Readback: [R37_PRODUCTION.cohort, R38_PRODUCTION.cohort, R39_PRODUCTION.cohort, R40_PRODUCTION.cohort].includes(expected.cohort),
     }) : comparisonBody(agent);
     bodies.push(body);
     const sharedHash = digest(body), workflowHash = digest(body.workflow);
@@ -583,7 +595,7 @@ export async function verifyLiveComparison({ apiKey, expected = R28_COMPARISON }
   return verifyLivePinnedAllocation({ apiKey, expected }, validateComparison, fetcher);
 }
 
-export async function verifyLiveV4Production({ apiKey, expected = R39_PRODUCTION }, fetcher = fetch) {
+export async function verifyLiveV4Production({ apiKey, expected = R40_PRODUCTION }, fetcher = fetch) {
   return verifyLivePinnedAllocation({ apiKey, expected }, validateV4Production, fetcher);
 }
 
@@ -638,7 +650,7 @@ export async function verifyLiveMailboxGuard({ apiKey, expected = R36_PRODUCTION
   return { ok: true, readOnly: true, toolId: tool.id, configHash };
 }
 
-export async function verifyLiveMailboxWait({ apiKey, expected = R39_PRODUCTION.mailboxWait }, fetcher = fetch) {
+export async function verifyLiveMailboxWait({ apiKey, expected = R40_PRODUCTION.mailboxWait }, fetcher = fetch) {
   assert.ok(apiKey && /^tool_[a-z0-9]+$/.test(expected?.toolId ?? ''), 'Exact mailbox wait tool required');
   const response = await fetcher('https://api.elevenlabs.io/v1/convai/tools/' + expected.toolId,
     { method: 'GET', headers: { 'xi-api-key': apiKey }, signal: AbortSignal.timeout(45000) });

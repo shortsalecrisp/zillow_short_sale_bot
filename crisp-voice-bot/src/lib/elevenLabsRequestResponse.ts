@@ -35,9 +35,9 @@ export function buildElevenLabsLiveTransferResponse(status: LiveTransferStatus) 
         "A new opt-out, refusal or human takeover blocks the connection just as a changed callback preference does."
       : "The attempted connection could not be completed now; do not call transfer_to_number or retry the availability tool. " +
         currentCallerPriority +
-        "If the caller has already chosen a next action, honor that choice without offering a different one. Otherwise, when no question or stop request is pending, ask once: I couldn't connect with Yoni right now. Would you like to request a callback? Then listen. " +
-        "Only an explicit callback request or an unambiguous direct answer to that current callback offer permits callback_requested. " +
-        "An intervening question or correction makes the old offer no longer current; answer it, and do not treat a later bare yes as callback consent without clarifying its meaning. " +
+        "If the caller has already chosen a next action, honor that choice without offering a different one. Otherwise, when no question or stop request is pending, say once: I couldn't reach Yoni right now. Then wait for the caller to choose. " +
+        "Only an explicit callback request permits callback_requested. " +
+        "Answer an intervening question or correction first, and do not treat a later bare yes as callback consent without clarifying its meaning. " +
         "Use only the caller's requested timing; leave timing unspecified when they gave none. Do not invent ASAP, promise a text or a callback, or say an appointment is booked. " +
         "Questions, thanks, and tool results do not authorize ending. Follow the guarded ending workflow only for a current caller-ending request.";
   return {

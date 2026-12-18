@@ -6,7 +6,7 @@ import {applyFeePrompt, APPROVED_FEE, PRIOR_FEE, feePromptHashes} from '../src/s
 import {extractPrompt, sha256} from '../src/scripts/syncElevenLabsPromptOnly.mjs';
 import {comparisonV4MailboxReleaseBody, digest} from '../src/scripts/verifyElevenLabsComparison.mjs';
 
-const approved = previousBusinessPrompt(extractPrompt(await readFile(new URL('../docs/elevenlabs-agent-prompt.md',import.meta.url),'utf8')));
+const approved = previousBusinessPrompt(extractPrompt(await readFile(new URL('../docs/elevenlabs-agent-prompt-r39.md',import.meta.url),'utf8')));
 const original = approved.replace(APPROVED_FEE, () => PRIOR_FEE);
 const suffix = '\n\n[CRISP_OPENING_HANDOFF_POLICY]\nFrozen opener, transfer and callback policy.';
 const fixture = text => ({

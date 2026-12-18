@@ -1,6 +1,6 @@
 # Uniform Conversion Comparison
 
-Current production script revision is r37. The owner ended the 50/50 experiment on November 25
+Current production script revision is r40. The owner ended the 50/50 experiment on November 25
 and selected v4 Turbo for all new conversations. This is an owner decision, not a proven
 statistical winner. Earlier releases and the closed comparison remain historical and are never pooled.
 
@@ -17,6 +17,27 @@ No carrier match, competing evidence or pending inbound change leaves the
 safeguard in place. Rows 7498 and 7523 additionally retain exact-phone owner
 no-redial markers. The authenticated GET `/voice-queue/final-receipts/status`
 reads the actual circuit from the sheet without running the queue.
+
+## December 18: R40 call review repairs
+
+The paired provider release was verified at 2026-12-18T20:01:44.876Z with v4 Turbo
+at 100% and Flash at 0%. Exclude the transition second. Both original model
+adoption and earlier release boundaries are preserved. Keep the prior r39
+review cohort separate. Both branch readbacks and all three shared tools
+matched the approved plan.
+
+When a live caller asks for a human, answer that request first and ask
+for live-now consent once. A failed availability check returns an explicit
+failure and cannot authorize an announcement or a phone transfer. The fee
+answer uses the approved buyer-paid-at-closing amount and condition.
+
+The short opener and service question are a separate script trial. It assigns
+ordinary first attempts by a stable exact phone hash from December 21, 2026
+through January 22, 2027 Eastern. The default outside the trial keeps the
+standard wording. Record actual spoken identity, listing confirmation,
+response after the help question, and verified handoffs. Do not infer lift
+from assignment or reopen the TTS comparison. Decline routing and voicemail
+delivery remain subject to organic proof.
 
 ## December 11: R37 accepted live-transfer owner alerts
 

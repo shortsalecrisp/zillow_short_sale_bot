@@ -10,7 +10,7 @@ import {applyMailboxDispatchRepair, prepareMailboxReleaseCandidate, mailboxProte
 import {syncComparisonPrompts} from '../src/scripts/syncElevenLabsComparisonPrompts.mjs';
 import {APPROVED_FEE, PRIOR_FEE} from '../src/scripts/elevenLabsFeePrompt.mjs';
 // This migration expects the exact R30 body. Reconstruct and check its original hash.
-const prompt=previousBusinessPrompt(extractPrompt(await readFile(new URL('../docs/elevenlabs-agent-prompt.md',import.meta.url),'utf8')))
+const prompt=previousBusinessPrompt(extractPrompt(await readFile(new URL('../docs/elevenlabs-agent-prompt-r39.md',import.meta.url),'utf8')))
   .replace(APPROVED_FEE, () => PRIOR_FEE);
 assert.equal(sha256(prompt), '222f50cff8886fe5d42c456db7432b161c6aef525244e3ccd6006e83c1293ff9');
 const ids=['agtbrch_1101kpkhs3b4eg5v0q8ppq4hayks','agtbrch_8401m3n23qvbewvtr9kfzx7nw4gv'];
