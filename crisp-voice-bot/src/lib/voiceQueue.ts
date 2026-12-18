@@ -219,6 +219,13 @@ export function getScheduledVoiceNoStartRecoveryPlan(
   const callAttemptNumber = bucket === "voice_call_1_due" ? 1 : bucket === "voice_call_2_due" ? 2 : undefined;
   if (!callAttemptNumber) return undefined;
 
+  if (callAttemptNumber === 2) {
+    const firstAttemptSentAt = parseVoiceBotDate(rowValues[VOICE_BOT_COL_CALL_1_SENT - 1]);
+    const firstAttemptResult = normalizeMarker(rowValues[VOICE_BOT_COL_CALL_1_RESULT - 1]);
+    if (!firstAttemptSentAt || firstAttemptResult === "call_start_receipt_missing" ||
+        !isRetryableVoiceBotResult(firstAttemptResult)) return undefined;
+  }
+
   const scheduledFor = parseVoiceBotDate(rowValues[VOICE_BOT_COL_CALL_SCHEDULED_FOR - 1]);
   if (!scheduledFor || now.getTime() - scheduledFor.getTime() < SCHEDULED_NO_START_OVERDUE_MS) return undefined;
   if (config.voiceQueue.scheduledNoStartMonitorStartedAt.getTime() - scheduledFor.getTime() >= SCHEDULED_NO_START_OVERDUE_MS) {
