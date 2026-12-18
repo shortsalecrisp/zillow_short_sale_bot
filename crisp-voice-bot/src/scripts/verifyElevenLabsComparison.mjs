@@ -479,8 +479,23 @@ const r37ConditionReadbackPaths = {
   ],
 };
 
-export function comparisonV4MailboxReleaseBody(agent, { matched, reconcileR37Conditions = false } = {}) {
+const productionBodyReadbackDefaults20261218 = [
+  [['conversation_config', 'agent', 'session_state_enabled'], false],
+  [['conversation_config', 'agent', 'prompt', 'built_in_tools', 'skip_turn', 'large_result_handling'], null],
+  [['conversation_config', 'agent', 'prompt', 'built_in_tools', 'web_search'], null],
+  [['conversation_config', 'agent', 'prompt', 'rag', 'retrieval_rules'], null],
+  [['conversation_config', 'agent', 'prompt', 'procedures'], {
+    speak_on_start: false, freeform_procedures_in_tool_results: false, max_active_procedures: 5, loading_rules: null,
+  }],
+];
+
+export function comparisonV4MailboxReleaseBody(agent, {
+  matched, reconcileR37Conditions = false, reconcileDecember18Readback = false,
+} = {}) {
   const body = comparisonBody(agent);
+  if (reconcileDecember18Readback) {
+    omitExactReadbackDefaults(body, productionBodyReadbackDefaults20261218, matched);
+  }
   normalizeR35BodyDefaults(body);
   omitExactReadbackDefaults(body, mailboxBodyReadbackDefaults, matched);
   if (reconcileR37Conditions) {
@@ -528,7 +543,9 @@ function validatePinnedAllocation(agents, allocation, expected, percentages) {
       `${arm.name}: exact ${percentages.join('/')} live traffic required`);
     const reconciledResponseDefaults = [];
     const body = usesMailboxReadbackDefaults ? comparisonV4MailboxReleaseBody(agent, {
-      matched: reconciledResponseDefaults, reconcileR37Conditions: [R37_PRODUCTION.cohort, R38_PRODUCTION.cohort, R39_PRODUCTION.cohort].includes(expected.cohort),
+      matched: reconciledResponseDefaults,
+      reconcileR37Conditions: [R37_PRODUCTION.cohort, R38_PRODUCTION.cohort, R39_PRODUCTION.cohort].includes(expected.cohort),
+      reconcileDecember18Readback: [R37_PRODUCTION.cohort, R38_PRODUCTION.cohort, R39_PRODUCTION.cohort].includes(expected.cohort),
     }) : comparisonBody(agent);
     bodies.push(body);
     const sharedHash = digest(body), workflowHash = digest(body.workflow);
@@ -584,6 +601,12 @@ async function verifyLivePinnedAllocation({ apiKey, expected }, validate, fetche
 }
 
 // Separate from the canonical three-GET arm verifier: shared webhook settings are independent resources.
+function verifiedToolReadbackHash(config) {
+  const normalized = comparisonAvailabilityTool(config);
+  omitExactReadbackDefaults(normalized, [[['large_result_handling'], null]]);
+  return digest(normalized);
+}
+
 export async function verifyLiveTransferAudio({ apiKey, expected = R36_PRODUCTION.waitingAudio }, fetcher = fetch) {
   assert.ok(apiKey && /^tool_[a-z0-9]+$/.test(expected?.availabilityToolId ?? ''), 'Exact availability audio tool required');
   const r = await fetcher('https://api.elevenlabs.io/v1/convai/tools/' + expected.availabilityToolId,
@@ -591,7 +614,7 @@ export async function verifyLiveTransferAudio({ apiKey, expected = R36_PRODUCTIO
   assert.ok(r.ok, `Availability audio read failed HTTP ${r.status}`);
   const t = await r.json(), c = t.tool_config;
   assert.equal(t.id, expected.availabilityToolId, 'Availability audio identity mismatch');
-  const configHash = digest(comparisonAvailabilityTool(c));
+  const configHash = verifiedToolReadbackHash(c);
   assert.equal(configHash, expected.availabilityToolHash, 'Availability audio config drifted');
   assert.equal(c.name, 'live_transfer_requested'); assert.equal(c.tool_call_sound, expected.sound);
   assert.equal(c.tool_call_sound_behavior, 'always'); assert.equal(c.interruption_mode, 'allow');
@@ -610,7 +633,7 @@ export async function verifyLiveMailboxGuard({ apiKey, expected = R36_PRODUCTION
   assert.ok(response.ok, `Mailbox tool read failed HTTP ${response.status}`);
   const tool = await response.json();
   assert.equal(tool.id, expected.toolId, 'Mailbox guard identity mismatch');
-  const configHash = digest(comparisonAvailabilityTool(tool.tool_config));
+  const configHash = verifiedToolReadbackHash(tool.tool_config);
   assert.equal(configHash, expected.configHash, 'Mailbox guard config drifted');
   return { ok: true, readOnly: true, toolId: tool.id, configHash };
 }
@@ -622,7 +645,7 @@ export async function verifyLiveMailboxWait({ apiKey, expected = R39_PRODUCTION.
   assert.ok(response.ok, `Mailbox wait tool read failed HTTP ${response.status}`);
   const tool = await response.json();
   assert.equal(tool.id, expected.toolId, 'Mailbox wait identity mismatch');
-  const configHash = digest(comparisonAvailabilityTool(tool.tool_config));
+  const configHash = verifiedToolReadbackHash(tool.tool_config);
   assert.equal(configHash, expected.configHash, 'Mailbox wait config drifted');
   return { ok: true, readOnly: true, toolId: tool.id, configHash };
 }

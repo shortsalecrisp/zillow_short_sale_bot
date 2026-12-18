@@ -358,6 +358,7 @@ function queueElevenLabsBackgroundTask(taskName: string, metadata: Record<string
 
 router.post("/tool/live-transfer-requested", async (req: Request, res: Response, next: NextFunction) => {
   let liveTransferContextKey: string | undefined;
+  let validRequest = false;
 
   try {
     verifyToolSecret(req);
@@ -366,6 +367,7 @@ router.post("/tool/live-transfer-requested", async (req: Request, res: Response,
       rowNumber: payload.rowNumber,
       callAttemptNumber: payload.callAttemptNumber,
     });
+    validRequest = true;
     const liveTransferState = beginElevenLabsLiveTransferAttempt(liveTransferContextKey);
 
     if (liveTransferState === "pending") {
@@ -454,8 +456,13 @@ router.post("/tool/live-transfer-requested", async (req: Request, res: Response,
 
     res.status(200).json(buildElevenLabsLiveTransferResponse(approval.status));
   } catch (error) {
+    if (!validRequest) {
+      next(error);
+      return;
+    }
     completeElevenLabsLiveTransferAttempt("call_failed", liveTransferContextKey);
-    next(error);
+    logger.warn("Live transfer availability failed; returning explicit fallback status");
+    res.status(200).json(buildElevenLabsLiveTransferResponse("call_failed"));
   }
 });
 

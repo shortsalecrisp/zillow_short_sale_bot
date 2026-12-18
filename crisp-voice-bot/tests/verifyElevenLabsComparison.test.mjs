@@ -661,3 +661,44 @@ test('live verifier makes exactly three GETs and never invokes a publisher or ot
   assert.equal(JSON.stringify(result).includes('synthetic_key'), false);
   await assert.rejects(verifyLiveComparison({ apiKey: 'synthetic_key', expected }, async () => ({ ok: false, status: 401 })), /HTTP 401/);
 });
+
+test('December 18 production readback removes only the proven own values', () => {
+  const original = fixture();
+  original.conversation_config.agent.prompt.rag = { enabled: false };
+  original.conversation_config.agent.prompt.built_in_tools.skip_turn = { params: { large_result_handling: null } };
+  const before = validator.comparisonV4MailboxReleaseBody(original);
+  const response = structuredClone(original);
+  const { agent } = response.conversation_config;
+  agent.session_state_enabled = false;
+  agent.prompt.built_in_tools.skip_turn.large_result_handling = null;
+  agent.prompt.built_in_tools.web_search = null;
+  agent.prompt.rag.retrieval_rules = null;
+  agent.prompt.procedures = {
+    max_active_procedures: 5, loading_rules: null, speak_on_start: false, freeform_procedures_in_tool_results: false,
+  };
+  const reconcile = input => validator.comparisonV4MailboxReleaseBody(input, { reconcileDecember18Readback: true });
+  assert.deepEqual(reconcile(response), before);
+  const configured = [
+    [agent, 'session_state_enabled', true],
+    [agent.prompt.built_in_tools.skip_turn, 'large_result_handling', {}],
+    [agent.prompt.built_in_tools, 'web_search', { enabled: true }],
+    [agent.prompt.rag, 'retrieval_rules', []],
+    [agent.prompt, 'procedures', { ...agent.prompt.procedures, unexpected: null }],
+  ];
+  for (const [parent, key, value] of configured) {
+    const saved = parent[key];
+    parent[key] = value;
+    assert.notEqual(digest(reconcile(response)), digest(before));
+    parent[key] = saved;
+  }
+});
+
+test('mailbox tool verification accepts an own null result setting and rejects a configured one', async () => {
+  const config = { name: 'mailbox_guard', api_schema: { opaque: true } };
+  const expected = { toolId: 'tool_example', configHash: digest(config) };
+  const readback = value => async () => new Response(JSON.stringify({
+    id: expected.toolId, tool_config: { ...config, large_result_handling: value },
+  }));
+  assert.equal((await validator.verifyLiveMailboxGuard({ apiKey: 'synthetic', expected }, readback(null))).ok, true);
+  await assert.rejects(validator.verifyLiveMailboxGuard({ apiKey: 'synthetic', expected }, readback({})), /config drifted/);
+});

@@ -458,9 +458,24 @@ function getMessageTimeAtIndex(transcript: PerformanceTranscriptItem[], index: n
 export function buildVoicePerformanceLog(input: BuildVoicePerformanceLogInput): string {
   const transcript = input.conversation.transcript ?? [];
   const classifiedContact = classifyContact(transcript, input.metadata.fullName);
+  const voicemailToolCalls = transcript.flatMap(item => item.tool_calls ?? [])
+    .filter(tool => (tool.tool_name ?? tool.name) === "voicemail_detection");
+  const voicemailToolResults = transcript.flatMap(item => item.tool_results ?? [])
+    .filter(tool => tool.tool_name === "voicemail_detection");
+  const voicemailToolSuccess = voicemailToolResults.some(tool => {
+    if (tool.is_error) return false;
+    try {
+      const result = tool.result ?? JSON.parse(tool.result_value ?? "{}");
+      return result.result_type === "voicemail_detection_success" && result.status === "success";
+    } catch {
+      return false;
+    }
+  });
+  const confirmedTerminalGatekeeper = input.terminalCallResult === "gatekeeper_admin_early_exit" &&
+    classifiedContact.category === "apparent_human" && [...classifiedContact.humanIndexes].some(index =>
+      /^[^.!?]{3,80},\s*how (?:may|can) (?:i|we) help(?: you)?[.!?]*$/i.test(transcript[index].message ?? ""));
   const terminalCategory = input.terminalCallResult?.startsWith("voicemail_") ||
     input.terminalCallResult === "identity_mismatch_voicemail" ? "voicemail" :
-    input.terminalCallResult === "gatekeeper_admin_early_exit" ? "human_gatekeeper" :
     input.terminalCallResult === "agent_not_available" ? classifiedContact.category === "ivr" ? "ivr" : "screening" : null;
   const wrongContact = input.terminalCallResult === "wrong_contact" && input.conversation.has_user_audio === true;
   const contact = wrongContact ? {
@@ -473,13 +488,15 @@ export function buildVoicePerformanceLog(input: BuildVoicePerformanceLogInput): 
       turn.role === "user" && hasMeaningfulSpokenContent(turn.message ?? "") ? [index] : [])),
   } : terminalCategory ? {
     ...classifiedContact,
-    humanAnswered: terminalCategory === "human_gatekeeper",
+    humanAnswered: false,
     targetAgentAnswered: false,
     category: terminalCategory,
-    gatekeeper: terminalCategory === "human_gatekeeper",
-    humanIndexes: terminalCategory === "human_gatekeeper" ? classifiedContact.humanIndexes : new Set<number>(),
-    automation: terminalCategory === "human_gatekeeper" || classifiedContact.automation.includes(terminalCategory)
+    gatekeeper: false,
+    humanIndexes: new Set<number>(),
+    automation: classifiedContact.automation.includes(terminalCategory)
       ? classifiedContact.automation : [...classifiedContact.automation, terminalCategory],
+  } : confirmedTerminalGatekeeper ? {
+    ...classifiedContact, category: "human_gatekeeper" as const, gatekeeper: true, targetAgentAnswered: false,
   } : classifiedContact;
   const humanTranscript = transcript.map((item, index) => item.role === "user" && !contact.humanIndexes.has(index)
     ? { ...item, message: undefined }
@@ -696,6 +713,13 @@ export function buildVoicePerformanceLog(input: BuildVoicePerformanceLogInput): 
         typeof input.conversation.metadata.features_usage === "object"
         ? (input.conversation.metadata.features_usage as { voicemail_detection?: { used?: boolean } }).voicemail_detection?.used ?? null
         : null,
+    },
+    voicemailEvidence: {
+      nativeInvocation: voicemailToolCalls.length > 0 || voicemailToolResults.length > 0,
+      nativeError: voicemailToolResults.some(tool => tool.is_error === true),
+      nativeSuccessReceipt: voicemailToolSuccess,
+      terminalRecordingRefused: transcript.some(turn => turn.role === "user" && /\b(?:mailbox is full|cannot accept any more recordings|nothing has been recorded)\b/i.test(turn.message ?? "")),
+      deliveryVerified: null,
     },
     contactEvidence: {
       source: "transcript_heuristic",

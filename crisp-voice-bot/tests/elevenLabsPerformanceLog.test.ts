@@ -1090,3 +1090,28 @@ test("transfer completion requires consent and a parsed result from a matching f
   transcript[2].message = "No, email only.";
   assert.equal((await measurementLog({ conversation: { transcript } })).flags.transferCompleted, false);
 });
+
+test("a stored early exit cannot turn a mailbox or a name-only pickup into a gatekeeper", async () => {
+  const read = (message: string) => measurementLog({
+    terminalCallResult: "gatekeeper_admin_early_exit",
+    conversation: { transcript: [{ role: "user", message }] },
+  });
+  const recorded = await read("Thank you for calling. I'm currently unable to take your call. Please leave your name, number, and a brief message, and I'll return your call.");
+  assert.equal(recorded.contactEvidence.reviewBucket, "voicemail");
+  assert.equal(recorded.contactEvidence.humanAnswered, false);
+  const nameOnly = await read("This is Pat.");
+  assert.equal(nameOnly.contactEvidence.reviewBucket, "apparent_human");
+});
+
+test("voicemail tool success does not assert delivery and the carrier rejection stays visible", async () => {
+  const result = await measurementLog({ conversation: { transcript: [
+    { role: "agent", tool_calls: [{ tool_name: "voicemail_detection" }] },
+    { role: "agent", tool_results: [{ tool_name: "voicemail_detection",
+      result: { result_type: "voicemail_detection_success", status: "success" } }] },
+    { role: "user", message: "Sorry, this mailbox is full and cannot accept any more recordings." },
+  ] } });
+  assert.deepEqual(result.voicemailEvidence, {
+    nativeInvocation: true, nativeError: false, nativeSuccessReceipt: true,
+    terminalRecordingRefused: true, deliveryVerified: null,
+  });
+});
