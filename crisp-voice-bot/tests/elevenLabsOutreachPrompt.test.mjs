@@ -86,3 +86,48 @@ test('R40 keeps the control wording and tests only the approved short opener and
   assert.deepEqual(updated.workflow.nodes.mailbox, source.workflow.nodes.mailbox);
   assert.throws(() => applyCallReviewPrompt(updated, APPROVED_FEE));
 });
+
+test('R41 prioritizes the no-pitch fee answer and adds a single authenticated retry path', async () => {
+  const { applyCallReviewR41, assertOnlyCallReviewR41Fields } = await import('../src/scripts/elevenLabsCallReviewR41.mjs');
+  const { applyCallReviewPrompt } = await import('../src/scripts/elevenLabsCallReviewR40.mjs');
+  const source = applyOutreachPrompt(fixture());
+  for (const name of ['opening_listener', 'short_listing_recovery']) {
+    const p = source.workflow.nodes[name].conversation_config.agent.prompt;
+    p.prompt = p.prompt.split('\n').map(line => line === opening ? '"' + opening + '"' : line).join('\n');
+  }
+  const { nodes, edges } = source.workflow;
+  nodes.main_conversation.additional_prompt = nodes.main_conversation.additional_prompt.split('\n')
+    .map(line => line === opening ? '"' + opening + '"' : line).join('\n');
+  source.conversation_config.agent.dynamic_variables = { dynamic_variable_placeholders: {} };
+  nodes.callback_after_unavailable = { additional_prompt:
+    'If the caller has not chosen another next step, say once: "He isn\'t available right now. Would you like me to request a callback?" Then wait. Only a clear yes to that callback offer allows asking their preferred time.' };
+  nodes.terminal_guard_wait = { ...node('Silent wait.'), position: { x: 100, y: 100 }, edge_order: ['terminal_wait_new_turn'] };
+  nodes.recorded_mailbox_dispatch = { type: 'tool' };
+  nodes.mailbox_guard_recheck = { type: 'tool' };
+  edges.terminal_wait_new_turn = { source: 'terminal_guard_wait', target: 'main_conversation',
+    forward_condition: { type: 'llm', condition: 'Actual new live turn' } };
+  edges.mailbox_dispatch_unknown = { source: 'recorded_mailbox_dispatch', target: 'terminal_guard_wait' };
+  edges.mailbox_recheck_hold = { source: 'mailbox_guard_recheck', target: 'terminal_guard_wait' };
+  edges.mailbox_recheck_deliver = { source: 'mailbox_guard_recheck', target: 'first_attempt_voicemail' };
+  const current = applyCallReviewPrompt(source, APPROVED_FEE);
+  const next = applyCallReviewR41(current);
+  assertOnlyCallReviewR41Fields(current, next);
+  const root = next.conversation_config.agent.prompt.prompt;
+  for (const prompt of [root, next.workflow.nodes.opening_listener.conversation_config.agent.prompt.prompt,
+    next.workflow.nodes.main_conversation.additional_prompt]) {
+    assert.match(prompt, /Fee questions or follow-ups: answer and wait, even after prior interest\. No transfer, callback, or pitch/);
+    assert.match(prompt, /explicit request to speak to Yoni now, confirm live permission once/);
+    assert.match(prompt, /For an email request, confirm the address and use the information-only path/);
+  }
+  assert.match(root, /buyer at closing if the sale closes/);
+  assert.match(root, /no-offer fee rule below takes priority/);
+  assert.doesNotMatch(root, /Yoni can explain the fee/);
+  const updatedEdges = next.workflow.edges;
+  assert.equal(updatedEdges.mailbox_dispatch_unknown.target, 'mailbox_unknown_carrier_wait');
+  assert.deepEqual(next.workflow.nodes.mailbox_unknown_carrier_wait.edge_order,
+    ['mailbox_unknown_live_turn', 'mailbox_unknown_fresh_carrier_prompt']);
+  assert.equal(updatedEdges.mailbox_unknown_fresh_carrier_prompt.target, 'mailbox_guard_recheck');
+  assert.equal(updatedEdges.mailbox_recheck_hold.target, 'terminal_guard_wait');
+  assert.deepEqual(updatedEdges.mailbox_recheck_deliver, current.workflow.edges.mailbox_recheck_deliver);
+  assert.throws(() => applyCallReviewR41(next), /Unexpected R40 root/);
+});

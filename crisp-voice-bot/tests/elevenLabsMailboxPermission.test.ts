@@ -190,6 +190,40 @@ test("carrier readiness is an exception only immediately after a completed, rele
   assert.equal(run([mailbox], { attempt: 2 }).decision, "exit");
 });
 
+test("fresh retry prompt after a complete personal invitation rechecks silently and retains attempt limits", () => {
+  const greeting = "Hi, this is Alex Owner. Please leave me a message with your name and number, and I'll get back to you as soon as possible. For a quicker response, please shoot me a text. I look forward to connecting with you and making your real estate dreams a reality.";
+  const prompt = "I couldn’t hear you. Please try again. At the tone, please record your message. When you’ve finished recording, simply hang up or press pound for further options.";
+  const wait_token = run([greeting]).wait_token;
+  assert.ok(wait_token);
+  for (const sequence of [[greeting, prompt], [greeting, "[skip_turn_wait_elapsed]", "...", prompt, prompt]]) {
+    assert.equal(run(sequence, { wait_token }).decision, "deliver");
+    assert.equal(run(sequence, { attempt: 2 }).decision, "exit");
+  }
+  for (const sequence of [[prompt], ["Thank you for calling. Our office is open from nine to five.", prompt],
+    [greeting, "Please hold while we connect you.", prompt], [greeting, "Who is this?", prompt],
+    [greeting, "I couldn't hear you. Please try again. At the tone..."],
+    [greeting.replace("Please leave", "Do not leave"), prompt]]) {
+    assert.equal(run(sequence).decision, "hold");
+  }
+  assert.equal(run([greeting, prompt], { first_name: "Morgan", full_name: "Morgan Doe" }).decision, "exit");
+  assert.equal(run([greeting, prompt, "Please stop calling me."]).decision, "live");
+  assert.equal(run([greeting, prompt, "Can you call me back?"]).decision, "live");
+  assert.equal(run([greeting, prompt, "The mailbox is full."]).decision, "exit");
+  const sent = run([greeting, prompt], { wait_token });
+  const repeat = { wait_token: sent.wait_token };
+  assert.match(sent.wait_token, /^authorized\./);
+  assert.deepEqual(run([greeting, prompt, prompt], repeat), { ok: true, decision: "hold", ...repeat });
+  assert.deepEqual(run([greeting, prompt, "Please stop calling me."], repeat), { ok: true, decision: "live", ...repeat });
+  for (const kind of ["tool_requests", "tool_calls", "tool_results"]) {
+    const history = JSON.stringify({ "x-elevenlabs-history": true, entries: [
+      { role: "user", message: greeting },
+      { role: "agent", [kind]: [{ tool_name: "voicemail_detection" }] },
+      { role: "user", message: prompt },
+    ] });
+    assert.equal(run([], { history }).decision, "hold");
+  }
+});
+
 test("a faster-text alternative in either order remains an ordinary voicemail invitation", () => {
   const greetings = [
     "You have reached Alex Example with Example Realty. I'm sorry to have missed your call, but if you will leave me your name, number, and a brief message, I will get back with you as soon as possible. For a quicker response, you may also send me a text. Thank you for your call. Have a blessed day.",

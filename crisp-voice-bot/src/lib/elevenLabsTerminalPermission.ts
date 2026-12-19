@@ -8,7 +8,7 @@ export const MAX_TERMINAL_HISTORY_BYTES = 256 * 1024;
 const MAX_ENTRIES = 2000;
 const MAX_MESSAGE_LENGTH = 12000;
 
-type HistoryEntry = { role: "user" | "agent" | "tool"; message?: string };
+type HistoryEntry = { role: "user" | "agent" | "tool"; message?: string; nativeVoicemail?: true };
 type EndDecision = "invalid_input" | "no_caller_words" | "recording_or_hold" | "explicit_stop"
   | "pending_question_or_correction" | "caller_goodbye" | "service_declined"
   | "automated_message_complete" | "repeated_number_confirmation" | "no_ending_request";
@@ -41,7 +41,11 @@ export function readProviderConversationHistory(value: unknown): HistoryEntry[] 
     if (!isRecord(entry) || !["user", "agent", "tool"].includes(String(entry.role))) return null;
     if (entry.message !== undefined && (typeof entry.message !== "string" || entry.message.length > MAX_MESSAGE_LENGTH)) return null;
     if (entry.role === "user" && (typeof entry.message !== "string" || entry.tool_requests !== undefined || entry.tool_results !== undefined)) return null;
-    entries.push({ role: entry.role as HistoryEntry["role"], message: entry.message as string | undefined });
+    const nativeVoicemail = entry.role !== "user" && [entry.tool_calls, entry.tool_requests, entry.tool_results]
+      .some(events => Array.isArray(events) && events.some(event => isRecord(event) &&
+        (event.tool_name === "voicemail_detection" || event.name === "voicemail_detection")));
+    entries.push({ role: entry.role as HistoryEntry["role"], message: entry.message as string | undefined,
+      ...(nativeVoicemail ? { nativeVoicemail: true as const } : {}) });
   }
   return entries;
 }
