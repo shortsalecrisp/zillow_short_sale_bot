@@ -1,7 +1,7 @@
 import { AxiosError } from "axios";
 import { getGoogleSheetsClient } from "../lib/googleSheets";
 import { getInboundQuietGate } from "../lib/voiceSafety";
-import { getVoiceBotCallCandidateFromRowValues, getVoiceBotRowByNumber, hasVoiceQueueDispatchHeadroom } from "../lib/voiceQueue";
+import { getVoiceBotCallCandidateFromRowValues, getVoiceBotRowByNumber, getVoiceBotRows, isVoiceBotPhoneBlocked, hasVoiceQueueDispatchHeadroom } from "../lib/voiceQueue";
 import { createVoiceStartClaimStore, type VoiceStartClaim, type VoiceStartClaimStore } from "../lib/voiceStartClaim";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { saveInitialCallState } from "../lib/callState";
@@ -230,6 +230,12 @@ router.post("/", async (req: Request, res: Response, next: NextFunction) => {
       return;
     }
 
+    const weekendPilot = payload.scheduledWindow?.endsWith("_pilot");
+    if (weekendPilot && (payload.providerProofCall || payload.callAttemptNumber !== 1 || config.voiceProvider !== "elevenlabs")) {
+      res.status(409).json({ ok: false, error: "invalid_weekend_pilot_start" });
+      return;
+    }
+
     const dialedPhone = config.testMode ? config.testDestinationNumber : payload.phone;
 
     if (!E164_PHONE.test(dialedPhone)) {
@@ -268,10 +274,13 @@ router.post("/", async (req: Request, res: Response, next: NextFunction) => {
         metadata.callStartRequestId = reservation.requestId;
         // Re-read after acquiring. A late request must not dial an old row after its previous owner settled and released.
         if (!payload.providerProofCall) {
-          const row = await getVoiceBotRowByNumber(sheets, payload.rowNumber);
+          const rows = weekendPilot ? await getVoiceBotRows(sheets) : undefined;
+          const row = rows ? rows.find(item => item.rowNumber === payload.rowNumber)?.values ?? []
+            : await getVoiceBotRowByNumber(sheets, payload.rowNumber);
           const now = new Date();
           const candidate = getVoiceBotCallCandidateFromRowValues(payload.rowNumber, row, now);
           if (!candidate || candidate.phone !== dialedPhone || candidate.callAttemptNumber !== metadata.callAttemptNumber ||
+              (rows && isVoiceBotPhoneBlocked(candidate, rows, now)) ||
               candidate.callWindow !== payload.scheduledWindow || candidate.agentTimeZone !== payload.agentTimeZone ||
               candidate.listingAddress !== payload.listingAddress || !hasVoiceQueueDispatchHeadroom(candidate, now) ||
               (await getInboundQuietGate(sheets, dialedPhone, now)).blocked ||

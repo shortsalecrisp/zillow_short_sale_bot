@@ -1,3 +1,4 @@
+import { WEEKEND_PILOT, weekendPilotWindow } from "./voiceSheet";
 import type { StartCallRequest } from "../types";
 import { getOwnerCallBlackoutReason } from "./ownerContactCalendar";
 
@@ -13,6 +14,13 @@ export const CALL_WINDOWS: Record<string, { startMinutes: number; endMinutes: nu
   reach_morning_v1: { startMinutes: 9 * 60 + 15, endMinutes: 9 * 60 + 45 },
   reach_afternoon_v1: { startMinutes: 15 * 60, endMinutes: 15 * 60 + 45 },
 };
+
+const pilotWindows = WEEKEND_PILOT.sundayColdCallsEnabled
+  ? [WEEKEND_PILOT.saturday, WEEKEND_PILOT.sunday]
+  : [WEEKEND_PILOT.saturday];
+for (const window of pilotWindows) {
+  CALL_WINDOWS[window.name] = { startMinutes: window.startMinutes, endMinutes: window.endMinutes };
+}
 
 export function getConfiguredCallWindows() {
   return Object.entries(CALL_WINDOWS).map(([name, window]) => ({
@@ -45,7 +53,7 @@ export function getStartCallWindowBlockReason(
   now = new Date(),
 ): string | null {
   const callWindow = payload.scheduledWindow ? CALL_WINDOWS[payload.scheduledWindow] : undefined;
-  if (!callWindow) {
+  if (!callWindow || !payload.scheduledWindow) {
     return `scheduledWindow must be one of ${Object.keys(CALL_WINDOWS).join(", ")}`;
   }
 
@@ -58,7 +66,10 @@ export function getStartCallWindowBlockReason(
     const holiday = getOwnerCallBlackoutReason(now, payload.agentTimeZone);
     if (holiday) return holiday;
     localMinutes = getLocalCallMinutes(now, payload.agentTimeZone);
-    if (payload.scheduledWindow?.startsWith("reach_")) {
+    if (payload.scheduledWindow.endsWith("_pilot")) {
+      if (weekendPilotWindow(now, payload.agentTimeZone)?.name !== payload.scheduledWindow)
+        return "Outside the approved weekend pilot dates or day";
+    } else if (payload.scheduledWindow.startsWith("reach_")) {
       const day = new Intl.DateTimeFormat("en-US", { timeZone: payload.agentTimeZone, weekday: "short" }).format(now);
       if (day === "Sat" || day === "Sun") return "Cold outreach is restricted to listing-local weekdays";
     }

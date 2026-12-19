@@ -491,3 +491,51 @@ test("unknown listing timezone fails closed and legacy AF is realigned", async (
   values[6] = "FL";
   assert.equal(getVoiceBotCallCandidateFromRowValues(6001, values, new Date("2026-10-05T19:15:00Z")), undefined);
 });
+
+test("weekend pilot respects local boundaries, sampling, cross-row holds and shared attempts", async () => {
+  const q = await import("../src/lib/voiceQueue");
+  const s = await import("../src/lib/voiceSheet");
+  const { getStartCallWindowBlockReason } = await import("../src/lib/callWindowGuard");
+  const values = row("2026-12-25T21:00:00Z");
+  const sat = s.WEEKEND_PILOT.saturday.name;
+  const sun = s.WEEKEND_PILOT.sunday.name;
+  while (!s.inWeekendPilot(values[2], "NH", sat)) values[2] = fixturePhone();
+  const candidate = (time: string) => q.getVoiceBotCallCandidateFromRowValues(7000, values, new Date(time));
+  const saturday = "2026-12-26T15:30:00Z";
+  const sunday = "2026-12-27T21:00:00Z";
+  assert.equal(candidate("2026-12-26T15:29:59Z"), undefined);
+  assert.equal(candidate(saturday)?.callWindow, sat);
+  assert.equal(candidate("2026-12-26T16:30:00Z"), undefined);
+  assert.equal(candidate(sunday), undefined);
+  assert.equal(candidate("2026-12-27T21:45:00Z"), undefined);
+  assert.equal(q.hasVoiceQueueDispatchHeadroom(candidate(saturday)!, new Date("2026-12-26T16:29:00Z")), false);
+  assert.equal(q.isVoiceQueueDialingWindow(new Date(saturday)), true);
+  const guard = (window: string, time: string) => getStartCallWindowBlockReason(
+    {scheduledWindow: window, agentTimeZone: "America/Los_Angeles"}, new Date(time));
+  assert.equal(guard(sat, "2026-12-26T18:30:00Z"), null);
+  assert.ok(guard(sat, "2026-12-26T19:30:00Z"));
+  assert.ok(guard(sat, "2027-01-16T18:30:00Z"));
+  assert.ok(guard(sat, "2026-12-28T18:30:00Z"));
+  assert.ok(guard(sun, "2026-12-28T00:00:00Z"));
+  assert.ok(guard(sun, "2026-12-28T00:45:00Z"));
+  assert.equal(s.inWeekendPilot(values[2], "Pennsylvania", sun), false);
+  const copy = [...values];
+  copy[41] = formatVoiceAutomatedCallCancellation({ rowNumber: 7001, phone: String(values[2]),
+    approvedAt: "2026-12-25T23:00:00Z", reason: "no further calls" });
+  assert.equal(q.getVoiceBotCallCandidatesFromRows([{rowNumber:7000, values}, {rowNumber:7001, values:copy}],
+    new Date(saturday), 4).length, 0);
+  values[31] = "2026-12-28T20:00:00Z";
+  assert.equal(candidate(saturday), undefined);
+  values[31] = "";
+  values[32] = saturday;
+  values[33] = "voicemail_reached";
+  values[41] = formatVoiceAttemptIdentity(7000, String(values[2]), 1, new Date(saturday));
+  assert.equal(candidate(sunday), undefined);
+  assert.equal(candidate("2026-12-28T20:02:00Z")?.callAttemptNumber, 2);
+  values[39] = "2026-12-28T20:02:00Z";
+  values[40] = "voicemail_reached";
+  assert.equal(candidate("2027-01-02T15:31:00Z"), undefined);
+  const excluded = row("2026-12-25T21:00:00Z");
+  while (s.inWeekendPilot(excluded[2], "NH", sat)) excluded[2] = fixturePhone();
+  assert.equal(q.getVoiceBotCallCandidateFromRowValues(7000, excluded, new Date(saturday)), undefined);
+});

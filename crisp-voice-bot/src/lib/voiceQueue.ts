@@ -51,6 +51,9 @@ import {
   getVoiceBotLocalDateKey,
   getVoiceBotTimeZoneResolution,
   getVoiceBotPreferredCallWindowName,
+  inWeekendPilot,
+  weekendPilotWindow,
+  buildVoiceBotDateInTimeZone,
   isRetryableVoiceBotResult,
   isWithinVoiceBotQueueRunWindow,
   normalizeMarker,
@@ -371,7 +374,7 @@ function candidateSummary(candidate: VoiceQueueCandidate) {
   };
 }
 
-async function getVoiceBotRows(sheets: sheets_v4.Sheets): Promise<Array<{ rowNumber: number; values: unknown[] }>> {
+export async function getVoiceBotRows(sheets: sheets_v4.Sheets): Promise<Array<{ rowNumber: number; values: unknown[] }>> {
   const response = await readWithSheetsQuota(() => sheets.spreadsheets.values.get({
     spreadsheetId: config.googleSheets.sheetId,
     range: `'${config.googleSheets.tabName.replace(/'/g, "''")}'!A2:AP`,
@@ -566,6 +569,19 @@ export function getVoiceBotCallCandidateFromRowValues(
     }
 
     const dueAt = getNextVoiceBotFirstAttemptWindowStart(followupSentAt, agentTimeZone, normalizedPhone);
+    const pilot = weekendPilotWindow(now, agentTimeZone);
+    if (pilot && currentWindow === pilot.name) {
+      // Only fresh, unscheduled first calls waiting for the next weekday.
+      // Never pull forward an explicit schedule or reopen old work.
+      if (followupSentAt > now || dueAt <= now || followupSentAt < config.voiceQueue.minCandidateDueAt ||
+          normalizeString(rowValues[VOICE_BOT_COL_CALL_SCHEDULED_FOR - 1]) || firstAttemptResult ||
+          [VOICE_BOT_COL_CALL_1_SENT, VOICE_BOT_COL_CALL_2_SENT, VOICE_BOT_COL_CALL_2_RESULT]
+            .some(column => normalizeString(rowValues[column - 1])) ||
+          !inWeekendPilot(normalizedPhone, normalizeString(rowValues[VOICE_BOT_COL_STATE - 1]), currentWindow)) return undefined;
+      const start = buildVoiceBotDateInTimeZone(getVoiceBotLocalDateKey(now, agentTimeZone), pilot.startMinutes, agentTimeZone);
+      return buildVoiceBotCandidate(rowNumber, rowValues, 1, followupSentAt > start ? followupSentAt : start,
+        currentWindow, agentTimeZone, false);
+    }
     const candidateDueAt = getNextVoiceBotFirstAttemptWindowStart(
       scheduledFor && scheduledFor > dueAt ? scheduledFor : dueAt, agentTimeZone, normalizedPhone,
     );
@@ -694,6 +710,7 @@ export function isVoiceBotPhoneBlocked(
       continue;
     }
     if (normalizeString(row.values[VOICE_BOT_COL_LEAD_STATUS_CODE - 1])) return true;
+    if (candidate.callWindow.endsWith("_pilot") && isVoiceAutomatedCallCancelled(row.rowNumber, row.values)) return true;
     if (isVoiceBotRowActivelyCalling(row.values, now)) return true;
     for (const [sentColumn, resultColumn] of [
       [VOICE_BOT_COL_CALL_1_SENT, VOICE_BOT_COL_CALL_1_RESULT],

@@ -55,7 +55,7 @@ function normalizeListingCity(value: string): string {
     .replace(/^ST /, "SAINT ").replace(/^FT /, "FORT ").replace(/^MT /, "MOUNT ");
 }
 
-function normalizeListingState(value: string): string {
+export function normalizeListingState(value: string): string {
   const normalized = String(value || "").toUpperCase().replace(/\./g, "").trim();
   return LISTING_STATE_NAMES[normalized] ||
     (Object.values(LISTING_STATE_NAMES).includes(normalized) ? normalized : "");

@@ -5,7 +5,7 @@ import { config } from "./lib/config";
 import { getElevenLabsVoiceExperimentStatus } from "./lib/elevenLabsVoiceVariant";
 import { getElevenLabsRuntimeExperimentStatus } from "./lib/elevenLabsRuntimeExperiment";
 import { VOICE_CONVERSATION_POLICY_VERSION } from "./lib/elevenLabsConversationPolicy";
-import { getVoiceBotCallWindowsForDay } from "./lib/voiceSheet";
+import { getVoiceBotCallWindowsForDay, WEEKEND_PILOT } from "./lib/voiceSheet";
 import { VOICE_RETRY_TRIAL } from "./lib/voiceRetryTrial";
 import { getProviderCircuitStatus } from "./lib/providerCircuitBreaker";
 import { getProviderStartFailureStatus } from "./lib/providerStartFailureAlert";
@@ -69,7 +69,8 @@ app.get("/experiment-status", (_req: Request, res: Response) => {
     coldOutreachSchedule: {
       version: "listing-local-reach-v1",
       timeBasis: "listing_city_state",
-      weekdaysOnly: true,
+      weekdaysOnly: Date.now() >= Date.parse(WEEKEND_PILOT.endLocalExclusive + "T10:00:00Z"),
+      weekendPilot: WEEKEND_PILOT,
       firstAttemptAssignment: "stable_normalized_phone_50_50",
       windows: getVoiceBotCallWindowsForDay(1),
       coldRetryPolicy: "next_eligible_call_slot",

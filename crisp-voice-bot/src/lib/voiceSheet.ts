@@ -1,4 +1,5 @@
-import { resolveListingTimeZone } from "./listingTimeZone";
+import { createHash } from "node:crypto";
+import { normalizeListingState, resolveListingTimeZone } from "./listingTimeZone";
 import { isOwnerCallBlackoutDate } from "./ownerContactCalendar";
 
 export const VOICE_BOT_SHEET_NAME = "Sheet1";
@@ -55,7 +56,36 @@ const WEEKDAY_CALL_WINDOWS: VoiceCallWindow[] = [
   { name: "reach_afternoon_v1", startMinutes: 15 * 60, endMinutes: 15 * 60 + 45 },
 ];
 
-const WEEKEND_CALL_WINDOWS: VoiceCallWindow[] = [];
+// Keep the business-day calendar separate from pilot slots. A missed pilot
+// falls back to the original weekday schedule, including for retries.
+export const WEEKEND_PILOT = {
+  startLocal: "2026-12-20",
+  endLocalExclusive: "2027-01-11",
+  samplePercent: 20,
+  attempts: "first_only",
+  saturday: { name: "reach_saturday_pilot", startMinutes: 630, endMinutes: 690 },
+  sundayColdCallsEnabled: false,
+  sunday: { name: "reach_sunday_pilot", startMinutes: 960, endMinutes: 1005 },
+  sundayExcludedStates: ["AL", "LA", "MS", "PA", "RI", "SD", "UT"],
+} as const;
+
+export function weekendPilotWindow(now: Date, timeZone: string): VoiceCallWindow | undefined {
+  const key = getVoiceBotLocalDateKey(now, timeZone);
+  if (key < WEEKEND_PILOT.startLocal || key >= WEEKEND_PILOT.endLocalExclusive || isOwnerCallBlackoutDate(key)) return;
+  const day = weekdayNumber(now, timeZone);
+  if (day === 6) return WEEKEND_PILOT.saturday;
+  if (day === 7 && WEEKEND_PILOT.sundayColdCallsEnabled) return WEEKEND_PILOT.sunday;
+}
+
+export function inWeekendPilot(phone: unknown, state: string, window: string): boolean {
+  const normalized = normalizePhoneToE164(phone);
+  const region = normalizeListingState(state);
+  if (!region || !/^\+1[2-9]\d{9}$/.test(normalized)) return false;
+  if (window === WEEKEND_PILOT.sunday.name && WEEKEND_PILOT.sundayExcludedStates.some(code => code === region)) return false;
+  if (window !== WEEKEND_PILOT.saturday.name && window !== WEEKEND_PILOT.sunday.name) return false;
+  const hash = createHash("sha256").update("maya-weekend-v1:" + normalized).digest();
+  return hash.readUInt32BE(0) % 100 < WEEKEND_PILOT.samplePercent;
+}
 
 const VOICE_BOT_MORNING_WINDOW_NAME = "reach_morning_v1";
 const VOICE_BOT_MID_AFTERNOON_WINDOW_NAME = "reach_afternoon_v1";
@@ -262,17 +292,15 @@ export function getVoiceBotCallWindowsForDay(day: number): VoiceCallWindow[] {
     return WEEKDAY_CALL_WINDOWS;
   }
 
-  if (day === 6 || day === 7) {
-    return WEEKEND_CALL_WINDOWS;
-  }
-
   return [];
 }
 
 export function getVoiceBotPreferredCallWindowName(date: Date, timeZone: string): string {
   if (!timeZone) return "";
   if (isOwnerCallBlackoutDate(getVoiceBotLocalDateKey(date, timeZone))) return "";
-  const callWindows = getVoiceBotCallWindowsForDay(weekdayNumber(date, timeZone));
+  const day = weekdayNumber(date, timeZone);
+  const pilot = day >= 6 ? weekendPilotWindow(date, timeZone) : undefined;
+  const callWindows = pilot ? [pilot] : getVoiceBotCallWindowsForDay(day);
   const localMinutes = getVoiceBotLocalMinutes(date, timeZone);
 
   for (const callWindow of callWindows) {
