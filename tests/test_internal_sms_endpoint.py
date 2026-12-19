@@ -2861,6 +2861,37 @@ def test_sms_existing_crisp_client_exits_marketing_for_handoff(monkeypatch):
     ) is True
 
 
+def test_sms_current_listing_crisp_relationship_pauses_automation(monkeypatch):
+    module, _sheet, _sender = _import_webhook_server(
+        monkeypatch, sender_result=FakeSendResult(success=True),
+    )
+    for inbound in (
+        "It’s me Yoni. We’re already working together on this one!",
+        "Hi Yoni, I'm already working with you on this listing. Can you email me an update?",
+        "We've been working with Crisp on this file. It's already under contract.",
+    ):
+        decision = module._sms_build_decision({}, inbound)
+        assert decision["lead_status"] == "R"
+        assert decision["handoff_type"] == "EXISTING CRISP CLIENT"
+        assert decision["alert_needed"] is True
+        assert decision["handoff_needed"] is True
+        assert decision["block_reply"] is True
+        assert decision["reply_text"] == ""
+
+    for inbound in (
+        "We're already working together with another negotiator on this listing.",
+        "We're already working together on a different listing.",
+        "We're already working together on this one?",
+        "If we're already working together on this one, can you check?",
+        "We're looking forward to working together on this listing.",
+    ):
+        assert not module._sms_is_current_listing_crisp_relationship(module._sms_rejection_text(inbound))
+
+    opt_out = module._sms_fast_decision({}, "We're already working together on this one. Stop.")
+    assert opt_out["reason"] == "Opt-out / stop request"
+    assert opt_out["handoff_needed"] is False
+
+
 def test_sms_not_short_sale_closeout_suppresses_same_topic_continuations(monkeypatch):
     module, _sheet, _sender = _import_webhook_server(
         monkeypatch,
