@@ -12185,13 +12185,14 @@ def _row_is_empty(row_vals: List[Any]) -> bool:
 def _find_next_open_row(start_row: Optional[int] = None) -> int:
     row = start_row or GSHEET_NEXT_ROW_HINT
     window = max(1, GSHEET_ROW_SCAN_WINDOW)
+    max_window = max(window, 800)
     while True:
         end_row = row + window - 1
         resp = sheets_service.spreadsheets().values().get(
             spreadsheetId=GSHEET_ID,
             range=f"{GSHEET_TAB}!A{row}:{SHEET_LEAD_WRITE_END_COL}{end_row}",
             majorDimension="ROWS",
-        ).execute()
+        ).execute(num_retries=3)
         values = resp.get("values", [])
         for offset, row_vals in enumerate(values):
             if _row_is_empty(row_vals):
@@ -12199,6 +12200,8 @@ def _find_next_open_row(start_row: Optional[int] = None) -> int:
         if len(values) < window:
             return row + len(values)
         row += window
+        # Dense runs of occupied rows need fewer requests, with every row still checked.
+        window = min(window * 2, max_window)
 
 
 _next_row_hint = GSHEET_NEXT_ROW_HINT
