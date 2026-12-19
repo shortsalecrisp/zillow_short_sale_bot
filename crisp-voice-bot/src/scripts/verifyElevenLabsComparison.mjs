@@ -191,6 +191,18 @@ export const R40_PRODUCTION = {
   ],
 };
 
+export const R41_PRODUCTION = {
+  ...R40_PRODUCTION,
+  cohort: 'maya_v4_production_20261218_r41',
+  startedAt: '2026-12-19T02:22:42.099Z',
+  sharedHash: '0c026f635ef93a8765a576d393c0afdbb01debdab1024d47248f6cb945de62e2',
+  workflowHash: '326d12b8fb8c1f92c664f31ba74854fa9079861e39618e562915065892147e50',
+  arms: [
+    { ...R40_PRODUCTION.arms[0], versionId: 'agtvrsn_5901ma61q8kqfb48d6f0emddsd4f' },
+    { ...R40_PRODUCTION.arms[1], versionId: 'agtvrsn_4601ma61qjmgeeyaec868k7f08qw' },
+  ],
+};
+
 export const canonical = value => Array.isArray(value) ? value.map(canonical)
   : value && typeof value === 'object'
     ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
@@ -363,7 +375,7 @@ export function validateComparison(agents, allocation, expected = R28_COMPARISON
   return validatePinnedAllocation(agents, allocation, expected, [50, 50]);
 }
 
-export function validateV4Production(agents, allocation, expected = R40_PRODUCTION) {
+export function validateV4Production(agents, allocation, expected = R41_PRODUCTION) {
   return { ...validatePinnedAllocation(agents, allocation, expected, [0, 100]), mode: 'v4_production',
     productionStartedAt: '2026-11-25T17:40:58.963Z', comparisonEndedAt: '2026-11-25T17:40:58.101Z' };
 }
@@ -541,7 +553,7 @@ function validatePinnedAllocation(agents, allocation, expected, percentages) {
     'Complete provider branch allocation required');
   const active = results.filter(branch => !branch.is_archived && branch.current_live_percentage > 0);
   assert.equal(active.length, percentages.filter(value => value > 0).length, 'Unexpected live branch allocation');
-  const usesMailboxReadbackDefaults = [R35_PRODUCTION.cohort, R36_PRODUCTION.cohort, R37_PRODUCTION.cohort, R38_PRODUCTION.cohort, R39_PRODUCTION.cohort, R40_PRODUCTION.cohort].includes(expected.cohort) &&
+  const usesMailboxReadbackDefaults = [R35_PRODUCTION.cohort, R36_PRODUCTION.cohort, R37_PRODUCTION.cohort, R38_PRODUCTION.cohort, R39_PRODUCTION.cohort, R40_PRODUCTION.cohort, R41_PRODUCTION.cohort].includes(expected.cohort) &&
     percentages[0] === 0 && percentages[1] === 100;
   const bodies = [];
   const arms = agents.map((agent, index) => {
@@ -556,8 +568,8 @@ function validatePinnedAllocation(agents, allocation, expected, percentages) {
     const reconciledResponseDefaults = [];
     const body = usesMailboxReadbackDefaults ? comparisonV4MailboxReleaseBody(agent, {
       matched: reconciledResponseDefaults,
-      reconcileR37Conditions: [R37_PRODUCTION.cohort, R38_PRODUCTION.cohort, R39_PRODUCTION.cohort, R40_PRODUCTION.cohort].includes(expected.cohort),
-      reconcileDecember18Readback: [R37_PRODUCTION.cohort, R38_PRODUCTION.cohort, R39_PRODUCTION.cohort, R40_PRODUCTION.cohort].includes(expected.cohort),
+      reconcileR37Conditions: [R37_PRODUCTION.cohort, R38_PRODUCTION.cohort, R39_PRODUCTION.cohort, R40_PRODUCTION.cohort, R41_PRODUCTION.cohort].includes(expected.cohort),
+      reconcileDecember18Readback: [R37_PRODUCTION.cohort, R38_PRODUCTION.cohort, R39_PRODUCTION.cohort, R40_PRODUCTION.cohort, R41_PRODUCTION.cohort].includes(expected.cohort),
     }) : comparisonBody(agent);
     bodies.push(body);
     const sharedHash = digest(body), workflowHash = digest(body.workflow);
@@ -595,7 +607,7 @@ export async function verifyLiveComparison({ apiKey, expected = R28_COMPARISON }
   return verifyLivePinnedAllocation({ apiKey, expected }, validateComparison, fetcher);
 }
 
-export async function verifyLiveV4Production({ apiKey, expected = R40_PRODUCTION }, fetcher = fetch) {
+export async function verifyLiveV4Production({ apiKey, expected = R41_PRODUCTION }, fetcher = fetch) {
   return verifyLivePinnedAllocation({ apiKey, expected }, validateV4Production, fetcher);
 }
 

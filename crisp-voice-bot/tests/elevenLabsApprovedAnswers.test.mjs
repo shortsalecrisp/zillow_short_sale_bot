@@ -80,12 +80,13 @@ test('explicit no-contact wording has priority over earlier callback or transfer
 test('fee answers give the approved amount, payer and closing contingency without a handoff pitch', () => {
   for (const text of [
     "The fee is five thousand dollars, paid by the buyer at closing if the sale closes. You and the seller don’t pay it.",
-    "The buyer typically pays the flat fee, only if the deal closes.",
-    "It can affect the buyer's total budget. Yoni can explain the fee and offer structure before you decide.",
+    "The buyer pays the flat fee at closing, only if the deal closes.",
+    "It can affect the buyer's total budget.",
   ]) assert.ok(library.includes(text), text);
   assert.match(library, /Never describe the service simply as free/);
   assert.match(library, /Do not promise an unchanged offer, lender net, commission, or approval/);
-  assert.match(library, /Give this complete answer, then wait\. Do not append a Yoni offer, qualification question, or transfer pitch/);
+  assert.match(library, /Fee questions or follow-ups: answer and wait, even after prior interest\. No transfer, callback, or pitch/);
+  assert.doesNotMatch(library, /Yoni can explain the fee and offer structure/);
 });
 test('responsibility, experience, proof, buyer sourcing, seller and location answers remain bounded', () => {
   for (const text of [

@@ -255,12 +255,13 @@ test("r39 admits only the verified outreach revision and preserves r38 receipts"
   assert.equal(at(old.versionId, second+1), null);
 });
 
-test("R40 attribution preserves R39 and excludes the shared transition second", () => {
+test("R41 attribution preserves R40 and excludes the shared transition second", () => {
   const [prior, next] = ELEVENLABS_V4_PRODUCTION_RELEASES.slice(-2);
   const second = Math.floor(Date.parse(next.releaseStartedAt) / 1000);
   const receipt = { finalReceiptMatched: true, testMode: false, durationSecs: 20, branchId: ELEVENLABS_V4_PRODUCTION.branchId };
   const at = (versionId: string, startTimeUnixSecs: number) => v4ProductionReceiptRelease({ ...receipt, versionId, startTimeUnixSecs });
-  assert.match(next.releaseId, /_r40$/);
+  assert.match(prior.releaseId, /_r40$/);
+  assert.match(next.releaseId, /_r41$/);
   assert.equal(prior.releaseEndedAt, next.releaseStartedAt);
   assert.equal(at(prior.versionId, second - 1)?.releaseId, prior.releaseId);
   assert.equal(at(next.versionId, second), null);

@@ -18,6 +18,20 @@ safeguard in place. Rows 7498 and 7523 additionally retain exact-phone owner
 no-redial markers. The authenticated GET `/voice-queue/final-receipts/status`
 reads the actual circuit from the sheet without running the queue.
 
+## December 18: R41 carrier recheck and fee answers
+
+Both exact branches passed independent production readback at 2026-12-19T02:22:42.099Z.
+Traffic remains v4 Turbo 100%, Flash v2 0%. Preserve the R40 boundary
+and exclude the shared transition second. Do not reopen the TTS comparison.
+
+A new complete carrier recording prompt after a complete message invitation
+gets one silent authenticated recheck. Attempt one retains the one-use
+delivery guard. Attempt two remains silent, and no invitation means no
+delivery. Live questions, preferences, opt-outs and takeover win.
+Maya answers fee questions and waits, with no callback or transfer pitch.
+Explicitly requested email and live handoff keep their existing consent paths.
+Provider readback and local tests do not establish organic call behavior.
+
 ## December 18: R40 call review repairs
 
 The paired provider release was verified at 2026-12-18T20:01:44.876Z with v4 Turbo
