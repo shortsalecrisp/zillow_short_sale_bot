@@ -61,7 +61,8 @@ def test_find_next_open_row_checks_identity_columns(monkeypatch):
     captured = {}
 
     class FakeRequest:
-        def execute(self):
+        def execute(self, *, num_retries):
+            assert num_retries == 3
             return {
                 "values": [
                     ["Existing", "Agent"],
@@ -91,6 +92,28 @@ def test_find_next_open_row_checks_identity_columns(monkeypatch):
         "range": f"{bot_min.GSHEET_TAB}!A4733:{bot_min.SHEET_LEAD_WRITE_END_COL}4932",
         "majorDimension": "ROWS",
     }
+
+
+def test_find_next_open_row_uses_fewer_reads_over_an_occupied_block(monkeypatch):
+    scanned_windows = []
+
+    def get(*, range, **kwargs):
+        scanned_windows.append(range)
+        row_range = range.split("!A")[1]
+        start, end = map(int, row_range.split(f":{bot_min.SHEET_LEAD_WRITE_END_COL}"))
+        values = [["Occupied"]] * max(0, min(end + 1, 7633) - start)
+        return types.SimpleNamespace(execute=lambda **kwargs: {"values": values})
+
+    service = types.SimpleNamespace(
+        spreadsheets=lambda: types.SimpleNamespace(
+            values=lambda: types.SimpleNamespace(get=get),
+        ),
+    )
+    monkeypatch.setattr(bot_min, "sheets_service", service)
+    monkeypatch.setattr(bot_min, "GSHEET_ROW_SCAN_WINDOW", 200)
+
+    assert bot_min._find_next_open_row(4776) == 7633
+    assert len(scanned_windows) == 5
 
 
 @pytest.mark.parametrize(
