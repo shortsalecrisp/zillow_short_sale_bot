@@ -888,7 +888,8 @@ function handleIncomingSmsCore_(body, queueCreatedMs) {
     };
   }
 
-  if (/\breply\s+stop\s+to\s+(?:end|unsubscribe|cancel|opt out)\b/i.test(inboundText)) {
+  if (/\breply\s+stop\s+to\s+(?:end|unsubscribe|cancel|opt out)\b/i.test(inboundText) &&
+      !isSmsProviderConfigurationNotice_(inboundText)) {
     updateRowFields_(sheet, row, {
       [HEADERS.response_status]: inboundText,
       [HEADERS.mailshake_status]: "R",
@@ -4326,6 +4327,11 @@ function buildCoveredCompanyIdentityReply_() {
   return "My company is Crisp Short Sales. Thanks for letting me know you already have help, and good luck with the file.";
 }
 
+function isSmsProviderConfigurationNotice_(text) {
+  const t = normalizeWhitespace_(String(text || "").toLowerCase());
+  return /^thanks for the message\.\s*configure your number['’]s sms url to change this message\.?(?:\s*reply help for help\.)?(?:\s*reply stop to unsubscribe\.)?(?:\s*msg(?:\s*&\s*data rates may apply)?\.?)?$/.test(t);
+}
+
 function isAutomatedRoutingNoticeSignal_(text) {
   const t = normalizeWhitespace_(String(text || "").toLowerCase());
   if (!t) return false;
@@ -4340,7 +4346,8 @@ function isAutomatedRoutingNoticeSignal_(text) {
     /\byou(?:'|’)ve reached\b.*\b(?:different|another|alternate) number (?:for|to) text(?:ing)?\b.*\bwe(?:'|’)ll send you (?:a )?message from that number\b/,
     /\bthis inbox is not monitored\b.*\b(?:call|select|press|option|voicemail|email)\b/
   ];
-  return patterns.some(function(pattern) { return pattern.test(t); }) || isStructuredAutomatedResponseSignal_(t);
+  return isSmsProviderConfigurationNotice_(t) ||
+    patterns.some(function(pattern) { return pattern.test(t); }) || isStructuredAutomatedResponseSignal_(t);
 }
 
 function isAutomatedPromotionalSmsSignal_(text) {

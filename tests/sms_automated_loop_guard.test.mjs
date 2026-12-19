@@ -7,6 +7,23 @@ const campaign = ': 3 things just happened: A new poll showed us 4845 after a 6-
   'You chipped in $1 to the Fund to save Georgia wait, you didnt yet! , ? $ ? ' +
   'txt.keishaforgovernor.com/p91973 Thank you, Keisha Stop2End';
 
+test('a provider SMS configuration notice stays silent even with a STOP footer', () => {
+  const notice = "Thanks for the message. Configure your number's SMS URL to change this message.";
+  for (const footer of ['', 'Reply HELP for help.Reply STOP to unsubscribe.Msg',
+    ' Reply HELP for help. Reply STOP to unsubscribe. Msg&Data rates may apply.']) {
+    const h = smsHarness();
+    const result = h.incoming(notice + footer);
+    assert.equal(result.should_reply, false);
+    assert.equal(result.handoff_needed, false);
+    assert.equal(result.reason, 'Automated routing or alternate-number notice ignored');
+    assert.equal(h.state.auto_reply_count, 0);
+    assert.equal(h.effects.length, 0);
+  }
+  const h = smsHarness();
+  assert.equal(h.evaluate(`isAutomatedRoutingNoticeSignal_(${JSON.stringify(notice +
+    ' Can you call me about the short sale?')})`), false);
+});
+
 const promotion = smsHarness();
 for (let attempt = 0; attempt < 3; attempt += 1) {
   const result = promotion.incoming(campaign);
