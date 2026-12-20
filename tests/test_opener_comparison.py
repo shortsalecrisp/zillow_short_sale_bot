@@ -117,6 +117,8 @@ def test_no_test_manual_duplicate_corrected_or_owner_exception_enrollment():
 def test_worker_uses_original_admission_even_after_trial_ends(monkeypatch, source, admitted, enrolled):
     module, row, payload, spy = fixture(monkeypatch, at=END)
     queue = module._get_initial_sms_queue_ws()
+    if source == "listing-producer":
+        payload["phone_policy"] = "named-agent-v1"
     payload["_opener_intake_at"] = FIXED
     queue.rows[2] = ["intent", admitted, source, json.dumps(payload), "pending", "", "", "", ""]
     assert module._process_initial_sms_queue(max_items=1) == 1
@@ -142,3 +144,13 @@ def test_timeout_pins_original_admission_and_same_message_identity(monkeypatch, 
     module._process_initial_sms_queue_item(queue, record)
     assert queue.rows[2][4] == "completed"
     assert spy.call_args.kwargs["json"] == original
+
+
+def test_worker_holds_legacy_listing_intent_without_phone_review(monkeypatch):
+    module, row, payload, spy = fixture(monkeypatch, at=END)
+    queue = module._get_initial_sms_queue_ws()
+    queue.rows[2] = ["intent", START, "listing-producer", json.dumps(payload), "pending", "", "", "", ""]
+    assert module._process_initial_sms_queue(max_items=1) == 1
+    assert queue.rows[2][4] == "failed"
+    assert queue.rows[2][8] == "agent_phone_attribution_required"
+    spy.assert_not_called()

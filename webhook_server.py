@@ -3914,6 +3914,9 @@ def _process_initial_sms_queue_item(ws, item: Dict[str, Any]) -> None:
     # queue payload cannot nominate its own test arm or enrollment timestamp.
     payload.pop("_opener_intake_at", None)
     source = str(item.get("automation_id") or "")
+    if source == "listing-producer" and payload.pop("phone_policy", None) != "named-agent-v1":
+        _complete_initial_sms_queue_item(ws, item, status="failed", error="agent_phone_attribution_required")
+        return
     if source in {"listing-producer", "production-initial-recovery"} or source.startswith("lead-verifier"):
         payload["_opener_intake_at"] = item.get("submitted_at")
     payload.setdefault("mark_codex_verified", True)
@@ -10257,9 +10260,14 @@ async def internal_send_initial_sms(request: Request):
 
 @app.get("/internal/initial-sms-admission")
 async def internal_initial_sms_admission_policy(request: Request):
-    """Read-only release evidence for the guarded high-row path."""
+    """Read-only release evidence for initial SMS guards."""
+    from bot_min import _listing_phone_attributed
+    unbound = {"number": "202-555-0143", "source": "rapid_fallback", "confidence": "low"}
     _auth_internal_request(request)
     return {"ok": True, "service_revision": SERVICE_REVISION,
+            "producer_phone_policy": "named-agent-v1",
+            "rejects_unbound_fallback": not _listing_phone_attributed("Example Agent", unbound, {}, {}),
+            "rejects_invalid_phones": not any(map(valid_nanp_phone, ("2020000000", "5115550143", "2147483647"))),
             "floor": INITIAL_SMS_LEGACY_ARTIFACT_ROW_FLOOR or 9000,
             "proof": "initial-review-v1", "same_intent_only": True,
             "recipient_local_hours": "08:00-20:00", "writes": 0, "sends": 0}
