@@ -378,6 +378,13 @@ def test_bot_min_normalizes_apify_full_address_string_schema():
     assert row["zip"] == "33579"
 
 
+@pytest.mark.parametrize("phone", ["702-000-0000", "511-902-6700", "214-748-3647"])
+def test_search_and_rapid_phone_candidates_reject_extraction_artifacts(phone):
+    assert not bot_min.fmt_phone(phone)
+    assert not bot_min.valid_phone(phone)
+    assert not bot_min._rapid_plausible_phone(phone)
+
+
 def test_build_q_phone_prefers_locality_tokens():
     queries = bot_min.build_q_phone(
         "Antonio Flores",
@@ -924,7 +931,7 @@ def test_cloudmersive_boost_applied_to_mobile(monkeypatch):
 
 
 def test_trusted_contact_pages_not_penalized(monkeypatch):
-    mobile_number = "555-101-2020"
+    mobile_number = "555-201-2020"
 
     def fake_rapid_property(zpid):
         return {}
@@ -1592,7 +1599,7 @@ def test_lookup_email_fallback_accepts_agent_match(monkeypatch):
 
 
 def test_lookup_phone_uses_override(monkeypatch):
-    override_payload = {"jane agent|CA": {"phone": "555-101-2020"}}
+    override_payload = {"jane agent|CA": {"phone": "555-201-2020"}}
     monkeypatch.setenv("CONTACT_OVERRIDE_JSON", json.dumps(override_payload))
 
     bot_min.cache_p.clear()
@@ -1609,7 +1616,7 @@ def test_lookup_phone_uses_override(monkeypatch):
 
     result = bot_min.lookup_phone("Jane Agent", "CA", {"zpid": "12345"})
 
-    assert result["number"] == "555-101-2020"
+    assert result["number"] == "555-201-2020"
     assert result["confidence"] == "high"
     assert result["source"] == "override"
 

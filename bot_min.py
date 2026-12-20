@@ -38,6 +38,7 @@ from headless_browser import (
 )
 from lightweight_extract import extract_lightweight_snapshot
 from sheet_safety import sanitize_external_links_for_sheet
+from verifier_cohort_audit import valid_phone as valid_nanp_phone
 from listing_address import extract_address_fields, parse_full_address, missing_address_fields
 from lead_source_exclusions import auction_com_listing_excluded, is_auction_com_identity
 from short_sale_approval import mask_negated_approved_price
@@ -1488,7 +1489,7 @@ def fmt_phone(r: str) -> str:
     d = re.sub(r"\D", "", r)
     if len(d) == 11 and d.startswith("1"):
         d = d[1:]
-    if len(d) == 10 and not _is_bad_area(d[:3]):
+    if valid_nanp_phone(d) and not _is_bad_area(d[:3]):
         return f"{d[:3]}-{d[3:6]}-{d[6:]}"
     return ""
 
@@ -1504,7 +1505,7 @@ def _phone_to_e164(phone: str) -> str:
         return ""
 
 def valid_phone(p: str) -> bool:
-    if not p:
+    if not valid_nanp_phone(p):
         return False
     if phonenumbers:
         try:
@@ -2343,7 +2344,7 @@ def _rapid_plausible_phone(phone: str) -> bool:
     digits = _digits_only(phone)
     if len(digits) == 11 and digits.startswith("1"):
         digits = digits[1:]
-    if len(digits) != 10:
+    if not valid_nanp_phone(digits):
         return False
     if digits == "5555555555":
         return False
