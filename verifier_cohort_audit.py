@@ -30,7 +30,9 @@ def valid_phone(value):
     value = digits(value)
     # NANP: NXX-NXX-XXXX; N9X area codes are reserved for expansion.
     return bool(re.fullmatch(r'[2-9][0-8]\d[2-9]\d{6}', value)
-                and value[1:3] != '11' and value[4:6] != '11')
+                and value[1:3] != '11' and value[4:6] != '11'
+                # Search snippets can surface a saturated 32-bit integer as contact data.
+                and value != '2147483647')
 
 
 def contact_issues(row):

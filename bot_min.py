@@ -38,6 +38,7 @@ from headless_browser import (
 )
 from lightweight_extract import extract_lightweight_snapshot
 from sheet_safety import sanitize_external_links_for_sheet
+from verifier_cohort_audit import valid_phone as valid_nanp_phone
 from listing_address import extract_address_fields, parse_full_address, missing_address_fields
 from lead_source_exclusions import auction_com_listing_excluded, is_auction_com_identity
 from short_sale_approval import mask_negated_approved_price
@@ -1488,7 +1489,7 @@ def fmt_phone(r: str) -> str:
     d = re.sub(r"\D", "", r)
     if len(d) == 11 and d.startswith("1"):
         d = d[1:]
-    if len(d) == 10 and not _is_bad_area(d[:3]):
+    if valid_nanp_phone(d) and not _is_bad_area(d[:3]):
         return f"{d[:3]}-{d[3:6]}-{d[6:]}"
     return ""
 
@@ -1504,7 +1505,7 @@ def _phone_to_e164(phone: str) -> str:
         return ""
 
 def valid_phone(p: str) -> bool:
-    if not p:
+    if not valid_nanp_phone(p):
         return False
     if phonenumbers:
         try:
@@ -2299,9 +2300,6 @@ def _rapid_collect_contacts(payload: Any) -> Tuple[List[Dict[str, str]], List[Di
             rank = _phone_rank(path)
             for pm in PHONE_RE.finditer(text):
                 _add_phone_entry(pm.group(), path, text, rank)
-            digits_only = re.sub(r"\D", "", text)
-            if digits_only and len(digits_only) >= 10:
-                _add_phone_entry(digits_only[:10], path, text, rank)
     joined_text = " ".join(joined)
     ordered: List[Dict[str, str]] = []
     for _, _, entry in sorted(phone_entries, key=lambda t: (t[0], t[1])):
@@ -2343,7 +2341,7 @@ def _rapid_plausible_phone(phone: str) -> bool:
     digits = _digits_only(phone)
     if len(digits) == 11 and digits.startswith("1"):
         digits = digits[1:]
-    if len(digits) != 10:
+    if not valid_nanp_phone(digits):
         return False
     if digits == "5555555555":
         return False
@@ -2452,15 +2450,6 @@ def _secondary_collect_contacts(payload: Any) -> Tuple[List[str], List[str]]:
                 continue
             seen_phone.add(e164)
             phones.append(formatted)
-        if "phone" in path.lower():
-            digits_only = re.sub(r"\D", "", text)
-            if digits_only and len(digits_only) >= 10:
-                formatted = fmt_phone(digits_only[:10])
-                if formatted:
-                    e164 = _phone_to_e164(formatted) or formatted
-                    if e164 not in seen_phone:
-                        seen_phone.add(e164)
-                        phones.append(formatted)
     return phones, emails
 
 
@@ -12595,6 +12584,54 @@ def _selected_phone_is_shared_listing_phone(
     return False
 
 
+def _listing_phone_attributed(agent, phone_info, listing, snapshot):
+    """Only a named agent contact can become a live recipient. Scores rank leads only."""
+    phone = fmt_phone(str(phone_info.get("number") or ""))
+    if not phone or _selected_phone_is_shared_listing_phone(phone, listing, snapshot):
+        return False
+    data = (snapshot or {}).get("data") or {}
+    if _phone_dedupe_key(phone) in _payload_brokerage_phone_keys(data):
+        return False
+    if phone_info.get("source") == "override":
+        return True
+    if phone_info.get("source") == "rapid_fallback" or phone_info.get("confidence") != "high":
+        return False
+    owner = _agent_dedupe_key(agent)
+    if " " not in owner:
+        return False
+    # Never infer ownership from a carrier lookup, a shared surname or a
+    # contact anywhere in the same search result. Require one direct number.
+    direct = set()
+    for record in (listing, data):
+        if not isinstance(record, dict):
+            continue
+        for key in ("listed_by", "listingAgent", "agent", "contact_recipients", "attributionInfo"):
+            for block in _iter_blocks(record.get(key)):
+                name = (block.get("agentName") or block.get("display_name")
+                        or block.get("full_name") or block.get("name"))
+                if not isinstance(name, str):
+                    continue
+                matches = _agent_dedupe_key(name) == owner
+                for field in ("agentMobilePhone", "agent_mobile_phone", "mobilePhone",
+                              "agentPhone", "agent_phone", "agentPhoneNumber", "phones", "phone"):
+                    value = block.get(field)
+                    for item in value if isinstance(value, list) else [value]:
+                        entry = item if isinstance(item, dict) else {"number": item}
+                        raw = entry.get("number") or entry.get("phone") or entry.get("value")
+                        candidate = fmt_phone(str(raw or "")) if isinstance(raw, (str, int)) else ""
+                        if not candidate:
+                            continue
+                        label = " ".join(str(obj.get(k) or "") for obj in (block, entry)
+                                         for k in ("type", "label", "role", "title")).lower()
+                        shared = re.search(r"\b(office|brokerage|team|fax|main|landline|shared)\b", label)
+                        if candidate == phone and (not matches or shared):
+                            return False
+                        if matches and not shared and (field not in ("phones", "phone")
+                                                      or re.search(r"\b(cell|mobile|direct)\b", label)):
+                            direct.add(candidate)
+    return direct == {phone}
+
+
 def _existing_phone_row_agent_matches(row_idx: int, candidate_agent: str) -> bool:
     try:
         resp = sheets_service.spreadsheets().values().get(
@@ -13059,7 +13096,7 @@ def schedule_initial_sms(
         'row': row_idx,
         'phone': SMS_TEST_NUMBER if SMS_TEST_MODE and SMS_TEST_NUMBER else phone,
         'first': first, 'address': address, 'stable_id': str(stable_id or ''),
-        'mark_codex_verified': False,
+        'mark_codex_verified': False, 'phone_policy': 'named-agent-v1',
     }, 'listing-producer')
     LOG.info('INITIAL_SMS_DURABLE_INTENT row=%s request_id=%s', row_idx, request_id)
     # The existing worker performs the guarded enqueue. Apps Script owns the
@@ -14633,6 +14670,10 @@ def process_rows(
                     record_seen_zpid(zpid)
                 outcomes[zpid] = "completed_short_sale"
                 continue
+        if selected_phone and not _listing_phone_attributed(name, phone_info, r, rapid_snapshot):
+            LOG.info("INITIAL_PHONE_REVIEW zpid=%s reason=agent_phone_attribution_required", zpid)
+            selected_phone = ""
+            phone_info = {"reason": "agent_phone_attribution_required"}
         if rapid_candidates and not selected_phone:
             LOG.warning(
                 "SKIP_BLANK_PHONE_UPDATE zpid=%s rapid_candidates=%s rapid_selected=%s",
@@ -14662,8 +14703,8 @@ def process_rows(
         reason = ""
         if "withheld_low_conf_mix" in {phone_reason, email_reason}:
             reason = "withheld_low_conf_mix"
-        elif phone_reason == "no_personal_mobile":
-            reason = "no_personal_mobile"
+        elif phone_reason in {"no_personal_mobile", "agent_phone_attribution_required"}:
+            reason = phone_reason
         elif phone_reason == "shared_brokerage_phone_duplicate":
             reason = "shared_brokerage_phone_duplicate"
         elif email_reason == "no_personal_email":
