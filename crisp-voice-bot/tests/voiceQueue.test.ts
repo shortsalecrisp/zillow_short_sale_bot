@@ -506,7 +506,11 @@ test("weekend pilot respects local boundaries, sampling, cross-row holds and sha
   assert.equal(candidate("2026-12-26T15:29:59Z"), undefined);
   assert.equal(candidate(saturday)?.callWindow, sat);
   assert.equal(candidate("2026-12-26T16:30:00Z"), undefined);
-  assert.equal(candidate(sunday), undefined);
+  assert.equal(candidate("2026-12-27T20:59:59Z"), undefined);
+  assert.equal(candidate(sunday)?.callWindow, sun);
+  assert.equal(candidate(sunday)?.callAttemptNumber, 1);
+  assert.equal(q.hasVoiceQueueDispatchHeadroom(candidate(sunday)!, new Date("2026-12-27T21:44:00Z")), false);
+  assert.equal(q.isVoiceQueueDialingWindow(new Date(sunday)), true);
   assert.equal(candidate("2026-12-27T21:45:00Z"), undefined);
   assert.equal(q.hasVoiceQueueDispatchHeadroom(candidate(saturday)!, new Date("2026-12-26T16:29:00Z")), false);
   assert.equal(q.isVoiceQueueDialingWindow(new Date(saturday)), true);
@@ -516,9 +520,16 @@ test("weekend pilot respects local boundaries, sampling, cross-row holds and sha
   assert.ok(guard(sat, "2026-12-26T19:30:00Z"));
   assert.ok(guard(sat, "2027-01-16T18:30:00Z"));
   assert.ok(guard(sat, "2026-12-28T18:30:00Z"));
-  assert.ok(guard(sun, "2026-12-28T00:00:00Z"));
+  assert.equal(guard(sun, "2026-12-21T00:00:00Z"), null);
+  assert.equal(guard(sun, "2026-12-28T00:00:00Z"), null);
+  assert.equal(guard(sun, "2027-01-11T00:44:59Z"), null);
+  assert.ok(guard(sun, "2027-01-18T00:00:00Z"));
+  assert.ok(guard(sun, "2026-12-27T00:00:00Z"));
   assert.ok(guard(sun, "2026-12-28T00:45:00Z"));
   assert.equal(s.inWeekendPilot(values[2], "Pennsylvania", sun), false);
+  for (const state of s.WEEKEND_PILOT.sundayExcludedStates) {
+    assert.equal(s.inWeekendPilot(values[2], state, sun), false);
+  }
   const copy = [...values];
   copy[41] = formatVoiceAutomatedCallCancellation({ rowNumber: 7001, phone: String(values[2]),
     approvedAt: "2026-12-25T23:00:00Z", reason: "no further calls" });
@@ -527,6 +538,16 @@ test("weekend pilot respects local boundaries, sampling, cross-row holds and sha
   values[31] = "2026-12-28T20:00:00Z";
   assert.equal(candidate(saturday), undefined);
   values[31] = "";
+  values[32] = sunday;
+  values[33] = "voicemail_reached";
+  values[41] = formatVoiceAttemptIdentity(7000, String(values[2]), 1, new Date(sunday));
+  assert.equal(candidate("2026-12-27T21:15:00Z"), undefined);
+  assert.equal(candidate("2026-12-28T14:16:00Z")?.callAttemptNumber, 2);
+  values[39] = "2026-12-28T14:16:00Z";
+  values[40] = "voicemail_reached";
+  assert.equal(candidate("2027-01-03T21:01:00Z"), undefined);
+  assert.equal(candidate("2027-01-04T14:16:00Z"), undefined);
+  values[39] = values[40] = "";
   values[32] = saturday;
   values[33] = "voicemail_reached";
   values[41] = formatVoiceAttemptIdentity(7000, String(values[2]), 1, new Date(saturday));

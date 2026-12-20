@@ -64,7 +64,7 @@ export const WEEKEND_PILOT = {
   samplePercent: 20,
   attempts: "first_only",
   saturday: { name: "reach_saturday_pilot", startMinutes: 630, endMinutes: 690 },
-  sundayColdCallsEnabled: false,
+  sundayColdCallsEnabled: true,
   sunday: { name: "reach_sunday_pilot", startMinutes: 960, endMinutes: 1005 },
   sundayExcludedStates: ["AL", "LA", "MS", "PA", "RI", "SD", "UT"],
 } as const;
