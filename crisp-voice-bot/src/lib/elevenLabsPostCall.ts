@@ -28,6 +28,7 @@ import { isFinalUnansweredVoiceResult } from "./voiceFinalUnanswered";
 import { shouldContinuePostCallFallback } from "./voiceOutcomeRecovery";
 import { ACCEPTED_ZERO_DURATION_REVIEW, isAcceptedZeroDurationDisconnect } from "./voiceTerminalReceipt";
 import { transportFailureKind } from "./voiceTransportRecovery";
+import { MAYA_BUYER_REVIEW_TOOL, settleMayaBuyerReview } from "./mayaBuyerReview";
 import type { CallMetadata, SheetUpdateRequest } from "../types";
 
 const FIRST_CHECK_DELAY_MS = 90_000;
@@ -2871,6 +2872,16 @@ async function processPostCallOutcomeForConversationUnlocked(
   conversation: ElevenLabsConversation,
   options: PostCallOptions = {},
 ): Promise<boolean> {
+  if (conversation.conversation_id === conversationId && ["done", "failed"].includes(conversation.status ?? "") &&
+      !config.testMode && hasToolCall(conversation, MAYA_BUYER_REVIEW_TOOL)) {
+    try {
+      const status = await settleMayaBuyerReview({ conversationId, metadata }, conversation.transcript ?? []);
+      if (status) logger.info("Maya buyer offer review reconciled", { conversationId, rowNumber: metadata.rowNumber, status });
+    } catch {
+      // Keep the item awaiting final review and preserve the normal call writeback.
+      logger.warn("Maya buyer offer review final unconfirmed", { conversationId, rowNumber: metadata.rowNumber });
+    }
+  }
   if (processedConversationIds.has(conversationId)) {
     logger.info("Skipping already processed ElevenLabs post-call outcome", {
       conversationId,

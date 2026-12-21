@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readWithSheetsQuota } from "./sheetsReadQuota";
 import { config } from "./config";
 import { getGoogleSheetsClient } from "./googleSheets";
@@ -115,4 +116,38 @@ export async function writeGmailImportState(key: string, value: unknown): Promis
     insertDataOption: "INSERT_ROWS",
     requestBody: { values: payload },
   });
+}
+
+/** A retry can recover this append, but cannot append another row with the same key. */
+export async function appendGmailImportStateOnce<T>(key: string, value: T): Promise<T> {
+  const existing = await readGmailImportState<T | undefined>(key, undefined, true);
+  if (existing !== undefined) return existing;
+  const sheets = await getGoogleSheetsClient();
+  const spreadsheetId = config.googleSheets.sheetId;
+  const { data } = await readWithSheetsQuota(() => sheets.spreadsheets.get({
+    spreadsheetId, fields: "sheets.properties(sheetId,title)",
+  }));
+  const sheetId = data.sheets?.find(sheet => sheet.properties?.title === config.gmailImporters.stateSheetName)?.properties?.sheetId;
+  if (sheetId === undefined || sheetId === null) throw new Error("BotState sheet identity was unavailable");
+
+  const digest = createHash("sha256").update(key).digest();
+  const metadataId = 1 + (digest.readUInt32BE() >>> 1) % 0x7ffffffe;
+  const batch = sheets.spreadsheets.batchUpdate({
+    spreadsheetId, requestBody: { requests: [
+      { createDeveloperMetadata: { developerMetadata: {
+        metadataId, metadataKey: "crisp_bot_state_once_v1", metadataValue: digest.toString("hex"),
+        location: { spreadsheet: true }, visibility: "PROJECT",
+      } } },
+      { appendCells: { sheetId, fields: "userEnteredValue", rows: [{
+        values: [key, JSON.stringify(value), new Date().toISOString()].map(stringValue => ({ userEnteredValue: { stringValue } })),
+      }] } },
+    ] },
+  }, { timeout: 8_000, retry: false });
+
+  // The marker and row commit together. On a conflict or lost response, only
+  // exact row readback counts, including when the ID was occupied by another key.
+  await batch.catch(() => undefined);
+  const confirmed = await readGmailImportState<T | undefined>(key, undefined, true);
+  if (confirmed === undefined) throw new Error("Durable BotState append was not confirmed");
+  return confirmed;
 }
