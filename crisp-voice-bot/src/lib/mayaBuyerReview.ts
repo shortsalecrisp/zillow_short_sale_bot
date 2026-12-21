@@ -26,7 +26,7 @@ const noAddress: Preference = { method: "unspecified", addressStatus: "not_appli
 const listingQuestion = /\bare you the (?:listing agent|agent handling)\b[^?]*\?/;
 const listingAnswer = /^(?:yes|yeah|yep|i am|that's correct)(?:[,.! ]+(?:i am|that's me|this call (?:will|may) be recorded))?[.! ]*$/;
 const selfConfirmed = /^i(?:'m| am) the listing agent(?:\b[^?]*)?[.! ]*$/;
-const asksForBuyerFollowUp = /\b(?:(?:please|(?:can|could|would|will) you) (?:send|e-mail|email|text|share|forward|pass along|follow up (?:with|on))|(?:i|we) (?:want|would like|'d like) to (?:see|review|receive))\b[^.!?]{0,90}\b(?:buyer|offer)s?\b/;
+const asksForBuyerFollowUp = /(?:^|\b(?:please|(?:can|could|would|will) you)\s+)(?:send|e-mail|email|text|share|forward|pass along|follow up (?:with|on))\b[^.!?]{0,90}\b(?:buyer|offer)s?\b|\b(?:i|we)(?: want| would like|'d like) to (?:see|review|receive)\b[^.!?]{0,90}\b(?:buyer|offer)s?\b/;
 const withdrawal = /\b(?:never mind|nevermind|no thanks|not interested|cancel (?:that|it|the request)|(?:do not|don't) (?:send|forward|share) (?:it|that|the (?:buyer|offer|request)))\b/;
 const address = /\b[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+\b/gi;
 
@@ -66,11 +66,12 @@ export function buyerReviewPreference(turns: Turn[]): Preference | undefined {
         preference = noAddress;
       } else if (emails.length === 1) {
         preference = { method: "email", addressStatus: "caller_supplied", email: emails[0] };
-      } else if (/\bon file\b/.test(message) && /\b(?:email|e-mail|address on file)\b/.test(message + " " + previousAgent)) {
+      } else if (/\bon file\b/.test(message) &&
+          (preference.method === "email" || /\b(?:email|e-mail|address on file)\b/.test(message + " " + previousAgent))) {
         preference = { method: "email", addressStatus: "on_file_unverified" };
       } else if (emails.length > 1 || /\b(?:wrong|different|new) (?:email|e-mail|address)\b/.test(message)) {
         preference = { method: "email", addressStatus: "missing" };
-      } else if (/\bemail\b/.test(message) && preference.method !== "email") {
+      } else if (/\be-?mail\b/.test(message) && preference.method !== "email") {
         preference = { method: "email", addressStatus: "missing" };
       }
     }

@@ -48,6 +48,10 @@ test("explicit follow-through records either the address from caller speech or u
   ]), { method: "email", addressStatus: "caller_supplied", email: "agent@example.test" });
   assert.deepEqual(buyerReviewPreference([...verified, user("Please send me the offer."), agent("Can you confirm your email address?"),
     user("Use the one on file.")]), { method: "email", addressStatus: "on_file_unverified" });
+  assert.deepEqual(buyerReviewPreference([...verified, user("Send me the offer by email."), agent("Which address?"),
+    user("Use the one on file.")]), { method: "email", addressStatus: "on_file_unverified" });
+  assert.deepEqual(buyerReviewPreference([...verified, user("I'd like to review a buyer's offer.")]),
+    { method: "unspecified", addressStatus: "not_applicable" });
 });
 
 test("an unconfirmed caller, availability question, generic information request, conditional request and decline do not qualify", () => {
