@@ -6,7 +6,9 @@ import test from "node:test";
 import vm from "node:vm";
 import { patchMayaInfoEntrypoints } from "../apps-script/prepare-maya-info-email-approval.mjs";
 
-const script = readFileSync(new URL("../apps-script/maya-info-email-approval.js", import.meta.url), "utf8");
+const sourceOverride = process.env.MAYA_APPROVAL_SOURCE;
+const script = readFileSync(sourceOverride ||
+  new URL("../apps-script/maya-info-email-approval.js", import.meta.url), "utf8");
 const uuid = "9b167539-bb96-4dc0-9ad2-3f26ece65bb5";
 const heldStart = 1797840000;
 const postFixture = `function doPost(e) {
@@ -103,7 +105,8 @@ function fixture(state = {}) {
   function request(overrides = {}) {
     const body = { action: "request_maya_info_email_approval_v1", token: "fictional-voice-token",
       row: 23, phone: "+12175550101", email: "confirmed@example.invalid", conversation_id: "conv_fictional",
-      provider_started_at_unix: heldStart + 1, conversation_summary: "Fictional request", ...overrides };
+      provider_started_at_unix: heldStart + 1, approval_webapp_url: "https://script.google.com/macros/s/test/exec",
+      conversation_summary: "Fictional request", ...overrides };
     return JSON.parse(context.doPost({ postData: { contents: JSON.stringify(body) } }));
   }
   function review(id = uuid) { return context.doGet({ parameter: { action: "review_maya_info_email_v1", id } }); }

@@ -3,6 +3,7 @@ import test, { after } from "node:test";
 import axios from "axios";
 
 process.env.BASE_URL = "https://example.com";
+process.env.TEST_MODE = "true";
 process.env.TELNYX_API_KEY = "test";
 process.env.TELNYX_CALLER_ID = "+12175550100";
 process.env.TELNYX_CONNECTION_ID = "test";

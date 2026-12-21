@@ -1,6 +1,6 @@
 # Maya information-email approval repair
 
-**Status: local patch only. Do not deploy without separate approval.**
+**December 21 release:** dedicated Apps Script v402, prospective cutover 10:10 a.m. Eastern. Existing voice v278 and SMS v401 are unchanged.
 
 The configured Render webhook matched Apps Script deployment v278. Render logged two responses without an approval ID on December 21. In v278, the voice-token route validates the request then calls `requestInfoEmailApprovalForRow_`, which tries `getActiveSpreadsheet()` through `getSheet_` before creating anything. A bound web app cannot use that method. When the lookup throws, the broad catch sends the same request to the SMS-token handler, hiding the first failure from Render. The no-send test reproduces the lookup failure using the immutable v278 source; Render did not log the original Apps Script exception. The separate SMS deployment and current default-branch automatic-delivery helper are not the production voice approval path.
 
@@ -23,6 +23,6 @@ The fixture uses only fictional addresses, in-memory properties and mail transpo
 
 ## Future release gate
 
-Confirm the exact Render service, active Apps Script deployment ID and immutable source again. Use `apps-script/prepare-maya-info-email-approval.mjs` to stage only the two exact entry-point insertions and the new file against the v278 readback in a private disposable directory; it refuses unknown baselines. Preserve all other deployed files, scopes, execution account, owner routes and both token checks. Never deploy the separate SMS version to repair voice.
+Render routes only Maya's approval request to the dedicated v402 endpoint. The old voice webhook still handles its existing operations. The publisher took an immutable snapshot based on the shared project's current v401 source, independently checked its two entry-point additions and new module, and left all existing deployment IDs and versions unchanged. It preserved the manifest, owner routing and both token checks. The v278-only staging tool remains a local regression fixture, not the live publisher.
 
-For a separately authorized cutover, publish Apps Script first and independently read back its source and unchanged access settings. The new path fails closed until the owner-approved UTC `MAYA_INFO_APPROVAL_START_AT` is set at the planned prospective cutover. Then deploy the matching Render change. Missing provider start time and any pre-cutover call are excluded; do not replay older requests. Check exact approval state and production readback only within the owner-approved scope. If the new route is unhealthy, disable new approvals by clearing the cutover property and halt publication; leave pending/uncertain claims for reconciliation. Do not use the legacy information route as a delivery fallback or replay a historical request.
+The immutable source contains the prospective boundary. A present blank `MAYA_INFO_APPROVAL_START_AT` property deliberately disables new approvals if an emergency hold is needed; an absent property uses the immutable boundary. Check approvals only inside the approved scope. Missing provider start and pre-cutover calls are excluded. Hold any pending or uncertain claims for reconciliation; never fall back to the legacy information route or replay an older request.

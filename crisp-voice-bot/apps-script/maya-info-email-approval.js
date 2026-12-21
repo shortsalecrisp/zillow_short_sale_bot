@@ -4,6 +4,7 @@ const MAYA_INFO_REVIEW_ = "review_maya_info_email_v1";
 const MAYA_INFO_CONFIRM_ = "confirm_maya_info_email_v1";
 const MAYA_INFO_ID_ = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const MAYA_INFO_WORKBOOK_ = "12UzsoQCo4W0WB_lNl3BjKpQ_wXNhEH7xegkFRVu2M70";
+const MAYA_INFO_RELEASE_START_AT_ = "";
 
 function routeMayaInfoPost_(event, payload, action) {
   const params = event && event.parameter ? event.parameter : {};
@@ -25,6 +26,9 @@ function routeMayaInfoPost_(event, payload, action) {
     }
   }
   try {
+    if (typeof smsMigrationActiveV1_ === "function" && smsMigrationActiveV1_()) {
+      return jsonOutput_({ ok: false, code: "approval_service_error" });
+    }
     return jsonOutput_(requestMayaInfoApproval_(payload));
   } catch (_) {
     return jsonOutput_({ ok: false, code: "approval_service_error" });
@@ -50,8 +54,8 @@ function mayaInfoOwner_(props) {
   return props.getProperty("INFO_EMAIL_APPROVAL_TO") || props.getProperty("HANDOFF_EMAIL") || "yoni.kutler@ygkutler.com";
 }
 
-function mayaInfoWebAppUrl_() {
-  const url = String(ScriptApp.getService().getUrl() || "");
+function mayaInfoWebAppUrl_(value) {
+  const url = String(value || "");
   if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url)) {
     throw new Error("Maya approval web app URL unavailable");
   }
@@ -117,7 +121,8 @@ function requestMayaInfoApproval_(payload) {
   const conversationId = String(payload.conversation_id || "").trim();
   const row = Number(payload.row);
   const phone = normalizePhone_(payload.phone);
-  const cutover = Date.parse(PropertiesService.getScriptProperties().getProperty("MAYA_INFO_APPROVAL_START_AT") || "");
+  const props = PropertiesService.getScriptProperties();
+  const cutover = Date.parse(props.getProperty("MAYA_INFO_APPROVAL_START_AT") ?? MAYA_INFO_RELEASE_START_AT_);
   const started = payload.provider_started_at_unix;
   if (!Number.isFinite(cutover) || !Number.isSafeInteger(started) ||
       started < Math.ceil(cutover / 1000) || started > Math.floor(Date.now() / 1000)) {
@@ -154,7 +159,8 @@ function requestMayaInfoApproval_(payload) {
         subject: buildAgentInfoEmailSubject_(data),
         body: buildAgentInfoEmailBody_(data),
       };
-      const link = mayaInfoWebAppUrl_() + "?action=" + MAYA_INFO_REVIEW_ + "&id=" + encodeURIComponent(id);
+      const webAppUrl = mayaInfoWebAppUrl_(payload.approval_webapp_url);
+      const link = webAppUrl + "?action=" + MAYA_INFO_REVIEW_ + "&id=" + encodeURIComponent(id);
       const ownerMail = {
         to: mayaInfoOwner_(props),
         subject: "APPROVE INFO EMAIL - " + getHandoffDisplayName_(data) + " - " + address,
@@ -165,7 +171,7 @@ function requestMayaInfoApproval_(payload) {
           + "\nSummary: " + String(payload.conversation_summary || "").slice(0, 2000)
           + "\n\nFinal transcript:\n" + String(payload.conversation_transcript || "").slice(0, 12000),
       };
-      claim = { id, conversationId, row, phone, to: prepared.to, prepared, state: "notifying",
+      claim = { id, conversationId, row, phone, to: prepared.to, prepared, webAppUrl, state: "notifying",
         expiresAt: Date.now() + 7 * 86400000 };
       props.setProperties({ [key]: JSON.stringify(claim), ["MAYA_INFO_APPROVAL_V1_" + id]: key }, false);
       MailApp.sendEmail(ownerMail);
@@ -200,13 +206,16 @@ function reviewMayaInfoApproval_(id) {
     "<!doctype html><meta name=\"viewport\" content=\"width=device-width\"><meta name=\"referrer\" content=\"no-referrer\"><h2>Approve information email</h2><p>"
     + escapeHtmlForApprovalPage_(draft.to) + "</p><p>" + escapeHtmlForApprovalPage_(draft.subject) + "</p><pre>"
     + escapeHtmlForApprovalPage_(draft.body) + "</pre><form method=\"post\" target=\"_top\" action=\""
-    + escapeHtmlForApprovalPage_(mayaInfoWebAppUrl_()) + "\"><input type=\"hidden\" name=\"action\" value=\""
+    + escapeHtmlForApprovalPage_(mayaInfoWebAppUrl_(record.saved.webAppUrl)) + "\"><input type=\"hidden\" name=\"action\" value=\""
     + MAYA_INFO_CONFIRM_ + "\"><input type=\"hidden\" name=\"id\" value=\""
     + escapeHtmlForApprovalPage_(id) + "\"><button type=\"submit\">Approve and send</button></form>"
   );
 }
 
 function confirmMayaInfoApproval_(id) {
+  if (typeof smsMigrationActiveV1_ === "function" && smsMigrationActiveV1_()) {
+    return htmlOutput_({ ok: false, message: "Approval is unavailable during workbook maintenance." });
+  }
   const result = withMayaInfoLock_(props => {
     const record = lookupMayaInfoApproval_(props, id);
     if (!record) return { ok: false, message: "Invalid approval link." };

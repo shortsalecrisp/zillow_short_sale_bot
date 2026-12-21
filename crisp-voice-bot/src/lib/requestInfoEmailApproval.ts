@@ -3,6 +3,9 @@ import { config } from "./config";
 import { buildElevenLabsPlaybackUrl } from "./elevenLabsPlayback";
 import { logger } from "./logger";
 
+// Production is pinned after independently reading back the dedicated Apps Script deployment.
+const MAYA_INFO_APPROVAL_WEB_APP = "https://script.google.com/macros/s/AKfycbyLSyOXt4UmLyZB_mdkWro-wJH5UMm7NTUxUWSG_xK7UQC-JUiez6znUmvxruK-Zj0Ljw/exec";
+
 export type InfoEmailApprovalRequest = {
   rowNumber: number;
   phone: string;
@@ -56,7 +59,7 @@ export function parseMayaInfoApprovalResponse(data: unknown, input: InfoEmailApp
 }
 
 export async function requestInfoEmailApproval(input: InfoEmailApprovalRequest): Promise<InfoEmailApprovalResponse> {
-  const url = config.googleAppsScript.webhookUrl;
+  const url = config.testMode ? config.googleAppsScript.webhookUrl : MAYA_INFO_APPROVAL_WEB_APP;
   if (!url || !config.googleAppsScript.token) {
     throw new Error("Authenticated Apps Script webhook is required for info-email approval");
   }
@@ -65,7 +68,7 @@ export async function requestInfoEmailApproval(input: InfoEmailApprovalRequest):
     throw new Error("Final provider identity and start required for Maya info-email approval");
   }
 
-  const payload = buildInfoEmailApprovalRequestPayload(input);
+  const payload = { ...buildInfoEmailApprovalRequestPayload(input), approval_webapp_url: url };
   try {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const { data } = await axios.post<unknown>(url, payload, {
