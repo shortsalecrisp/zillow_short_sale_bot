@@ -18,6 +18,22 @@ safeguard in place. Rows 7498 and 7523 additionally retain exact-phone owner
 no-redial markers. The authenticated GET `/voice-queue/final-receipts/status`
 reads the actual circuit from the sheet without running the queue.
 
+## December 21: R41 provider readback reconciliation
+
+ElevenLabs no longer returns the disabled root built-in tool
+`conversation_config.agent.prompt.built_in_tools.run_subagent: null`.
+Both exact R41 versions, and the historical R37 through R40 pins, reproduce
+their original shared hashes when the verifier restores that null only for
+an absent own property on the root built-in tools object. An explicit value
+is never replaced. Workflow and protected platform hashes are unchanged.
+
+The exact shared availability, mailbox guard, and mailbox wait tools now
+return an own root `block_concurrent_calls: false`. Omitting only that
+literal false on those three tool IDs restores their original hashes.
+Non-default values, different paths, IDs or unrelated changes still fail.
+The verifier keeps three branch/allocation GETs plus the three separate
+tool GETs. No provider settings, R41 boundary, or 0/100 allocation changed.
+
 ## December 18: R41 carrier recheck and fee answers
 
 Both exact branches passed independent production readback at 2026-12-19T02:22:42.099Z.

@@ -702,3 +702,92 @@ test('mailbox tool verification accepts an own null result setting and rejects a
   assert.equal((await validator.verifyLiveMailboxGuard({ apiKey: 'synthetic', expected }, readback(null))).ok, true);
   await assert.rejects(validator.verifyLiveMailboxGuard({ apiKey: 'synthetic', expected }, readback({})), /config drifted/);
 });
+
+test('December 21 restores only the missing root disabled tool without changing the readback', () => {
+  const original = fixture();
+  original.conversation_config.agent.prompt.built_in_tools.run_subagent = null;
+  const normalize = (input, matched) =>
+    validator.comparisonV4MailboxReleaseBody(input, { reconcileDecember21Readback: true, matched });
+  const before = normalize(original);
+  const response = structuredClone(original);
+  const tools = response.conversation_config.agent.prompt.built_in_tools;
+  delete tools.run_subagent;
+  const matched = [];
+  assert.deepEqual(normalize(response, matched), before);
+  assert.deepEqual(matched, ['conversation_config.agent.prompt.built_in_tools.run_subagent']);
+  assert.equal(Object.hasOwn(tools, 'run_subagent'), false);
+  assert.notDeepEqual(validator.comparisonV4MailboxReleaseBody(response), before);
+  for (const value of [false, true, '', 0, {}, [], { configured: true }]) {
+    tools.run_subagent = value;
+    assert.notDeepEqual(normalize(response), before);
+  }
+  delete tools.run_subagent;
+  response.conversation_config.agent.prompt.built_in_tools = null;
+  assert.notDeepEqual(normalize(response), before);
+});
+
+test('the R41 verifier keeps its pinned allocation, exact versions and three GETs after root reconciliation', async () => {
+  const r41 = validator.R41_PRODUCTION;
+  const arms = r41.arms.map((arm, i) => {
+    const value = fixture(i);
+    value.version_id = arm.versionId;
+    value.conversation_config.agent.prompt.built_in_tools.run_subagent = null;
+    return value;
+  });
+  const baseline = validator.comparisonV4MailboxReleaseBody(arms[0]);
+  const pin = { ...r41, sharedHash: digest(baseline), workflowHash: digest(baseline.workflow),
+    protectedPlatformHash: digest(arms[0].platform_settings), protectedResourceHashes: { phone_numbers: digest([]) } };
+  const traffic = allocation();
+  traffic.results.forEach((branch, i) => { branch.current_live_percentage = i * 100; });
+  delete arms[0].conversation_config.agent.prompt.built_in_tools.run_subagent;
+  delete arms[1].conversation_config.agent.prompt.built_in_tools.run_subagent;
+  const requests = [];
+  const result = await validator.verifyLiveV4Production({ apiKey: 'synthetic', expected: pin }, async (url, req) => {
+    assert.equal(req.method, 'GET');
+    requests.push(url);
+    const value = url.endsWith('/branches') ? traffic : arms[url.includes(pin.arms[1].branchId) ? 1 : 0];
+    return Response.json(value);
+  });
+  assert.equal(requests.length, 3);
+  assert.equal(result.sharedHash, pin.sharedHash);
+  assert.deepEqual(result.arms.map(a => a.trafficPercent), [0, 100]);
+  for (const mutate of [
+    value => { value.version_id = 'unknown'; },
+    value => { value.conversation_config.agent.prompt.built_in_tools.run_subagent = {}; },
+    value => { value.conversation_config.agent.prompt.built_in_tools.unrelated_tool = null; },
+    value => { value.platform_settings.test = true; },
+  ]) {
+    const changed = structuredClone(arms);
+    mutate(changed[1]);
+    assert.throws(() => validator.validateV4Production(changed, traffic, pin));
+  }
+  traffic.results[1].current_live_percentage = 99;
+  assert.throws(() => validator.validateV4Production(arms, traffic, pin));
+});
+
+test('only the three pinned shared tools reconcile the exact false concurrency response', async () => {
+  const r41 = validator.R41_PRODUCTION;
+  for (const [verifier, id, base] of [
+    [validator.verifyLiveTransferAudio, r41.waitingAudio.availabilityToolId, { name: 'live_transfer_requested',
+      tool_call_sound: 'elevator1', tool_call_sound_behavior: 'always', interruption_mode: 'allow',
+      disable_interruptions: false, response_timeout_secs: 60 }],
+    [validator.verifyLiveMailboxGuard, r41.mailboxGuard.toolId, { name: 'validate_recorded_mailbox' }],
+    [validator.verifyLiveMailboxWait, r41.mailboxWait.toolId, { name: 'wait_for_recorded_mailbox' }],
+  ]) {
+    const hash = digest(validator.comparisonAvailabilityTool(base));
+    const verify = (config, toolId = id) => verifier({ apiKey: 'synthetic',
+      expected: { toolId, configHash: hash, availabilityToolId: toolId, availabilityToolHash: hash, sound: 'elevator1' } },
+    async (url, req) => {
+      assert.equal(req.method, 'GET');
+      assert.ok(url.endsWith('/' + toolId));
+      return Response.json({ id: toolId, tool_config: config });
+    });
+    assert.equal((await verify(base)).ok, true);
+    assert.equal((await verify({ ...base, block_concurrent_calls: false })).ok, true);
+    for (const value of [true, null, 0, 'false', [], {}]) {
+      await assert.rejects(verify({ ...base, block_concurrent_calls: value }), /config drifted/);
+    }
+    await assert.rejects(verify({ ...base, block_concurrent_calls: false, unrelated: null }), /config drifted/);
+    await assert.rejects(verify({ ...base, block_concurrent_calls: false }, 'tool_unapproved'), /config drifted/);
+  }
+});
