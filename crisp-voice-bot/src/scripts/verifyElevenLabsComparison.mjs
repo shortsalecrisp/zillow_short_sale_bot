@@ -521,6 +521,9 @@ export function comparisonV4MailboxReleaseBody(agent, {
     omitExactReadbackDefaults(body, productionBodyReadbackDefaults20261218, matched);
   }
   if (reconcileDecember21Readback) {
+    omitExactReadbackDefaults(body, [
+      [['conversation_config', 'turn', 'async_result_turn_delay_secs'], null],
+    ], matched);
     // The approved body includes this disabled root tool; newer GETs omit it.
     const tools = body.conversation_config.agent.prompt.built_in_tools;
     if (isObject(tools) && !Object.hasOwn(tools, 'run_subagent')) {

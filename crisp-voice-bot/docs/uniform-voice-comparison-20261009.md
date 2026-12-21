@@ -34,6 +34,11 @@ Non-default values, different paths, IDs or unrelated changes still fail.
 The verifier keeps three branch/allocation GETs plus the three separate
 tool GETs. No provider settings, R41 boundary, or 0/100 allocation changed.
 
+Later December 21 readbacks returned `conversation_config.turn.async_result_turn_delay_secs: null`
+on both current branch tips and the same immutable R41 versions. Omitting only that
+literal null at that path restored both original shared configuration digests.
+A configured delay or the field at another path still fails verification.
+
 ## December 18: R41 carrier recheck and fee answers
 
 Both exact branches passed independent production readback at 2026-12-19T02:22:42.099Z.

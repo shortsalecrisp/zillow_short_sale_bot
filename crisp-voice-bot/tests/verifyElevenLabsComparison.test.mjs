@@ -739,8 +739,10 @@ test('the R41 verifier keeps its pinned allocation, exact versions and three GET
     protectedPlatformHash: digest(arms[0].platform_settings), protectedResourceHashes: { phone_numbers: digest([]) } };
   const traffic = allocation();
   traffic.results.forEach((branch, i) => { branch.current_live_percentage = i * 100; });
-  delete arms[0].conversation_config.agent.prompt.built_in_tools.run_subagent;
-  delete arms[1].conversation_config.agent.prompt.built_in_tools.run_subagent;
+  for (const arm of arms) {
+    delete arm.conversation_config.agent.prompt.built_in_tools.run_subagent;
+    arm.conversation_config.turn.async_result_turn_delay_secs = null;
+  }
   const requests = [];
   const result = await validator.verifyLiveV4Production({ apiKey: 'synthetic', expected: pin }, async (url, req) => {
     assert.equal(req.method, 'GET');
@@ -755,6 +757,8 @@ test('the R41 verifier keeps its pinned allocation, exact versions and three GET
     value => { value.version_id = 'unknown'; },
     value => { value.conversation_config.agent.prompt.built_in_tools.run_subagent = {}; },
     value => { value.conversation_config.agent.prompt.built_in_tools.unrelated_tool = null; },
+    value => { value.conversation_config.turn.async_result_turn_delay_secs = 0; },
+    value => { value.conversation_config.agent.async_result_turn_delay_secs = null; },
     value => { value.platform_settings.test = true; },
   ]) {
     const changed = structuredClone(arms);
