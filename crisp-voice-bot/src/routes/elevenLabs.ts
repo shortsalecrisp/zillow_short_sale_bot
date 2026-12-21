@@ -28,7 +28,6 @@ import {
   buildElevenLabsContactOutcomeResponse,
 } from "../lib/elevenLabsRequestResponse";
 import { logger } from "../lib/logger";
-import { requestInfoEmailApproval } from "../lib/requestInfoEmailApproval";
 import { voiceCallbackAlerts } from "../lib/voiceCallbackAlerts";
 import { postSheetUpdate } from "../lib/sheetUpdateClient";
 import { createElevenLabsTerminalRouter } from "./elevenLabsTerminal";
@@ -559,25 +558,7 @@ router.post("/tool/information-requested", async (req: Request, res: Response, n
         }),
     );
 
-    // Create the owner approval as soon as the caller's request is captured.
-    // The Apps Script endpoint is idempotent by conversation id, so the
-    // transcript-rich post-call pass safely enriches/reuses the same receipt.
-    queueElevenLabsBackgroundTask(
-      "ElevenLabs information email approval",
-      {
-        rowNumber: payload.rowNumber,
-        agentName: payload.agentName,
-        conversationId,
-      },
-      () =>
-        requestInfoEmailApproval({
-          rowNumber: payload.rowNumber,
-          phone: payload.phone,
-          email: payload.email,
-          conversationId,
-          conversationSummary: payload.conversationSummary,
-        }),
-    );
+    // Only the final, identity-matched provider receipt can create an approval.
 
     logger.info("ElevenLabs information requested tool handled", {
       rowNumber: payload.rowNumber,

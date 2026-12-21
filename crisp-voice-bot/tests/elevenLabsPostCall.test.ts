@@ -11,7 +11,7 @@ process.env.TEST_DESTINATION_NUMBER = "+12175550101";
 process.env.ELEVENLABS_API_KEY = "synthetic-test-key";
 process.env.ELEVENLABS_BASE_URL = "https://elevenlabs.invalid/measurement-post-call-test";
 process.env.GOOGLE_APPS_SCRIPT_WEBHOOK_URL = "https://sheet.invalid/measurement-post-call-test";
-process.env.GOOGLE_APPS_SCRIPT_TOKEN = "";
+process.env.GOOGLE_APPS_SCRIPT_TOKEN = "fictional-voice-token";
 process.env.GOOGLE_SHEETS_SPREADSHEET_ID = "synthetic-measurement-sheet";
 process.env.GOOGLE_SHEETS_TAB_NAME = "SyntheticMeasurementLeads";
 process.env.CALL_TRANSCRIPT_EMAILS_ENABLED = "false";
@@ -448,12 +448,17 @@ const requestQueueRefill = async () => { measurementWrites.push({ action: "backe
 const unexpectedRequests: string[] = [];
 axios.defaults.adapter = async (request) => {
   if (request.method === "get" && request.baseURL === "https://elevenlabs.invalid/measurement-post-call-test") {
-    const match = request.url?.match(/^\/v1\/convai\/conversations\/(conv_measurement_[a-z_]+)$/);
+    const match = request.url?.match(/^\/v1\/convai\/conversations\/(conv_(?:measurement_[a-z_]+|fictionalemail[a-z]+))$/);
     const conversation = match && measurementConversations.get(match[1]);
     if (conversation) return { data: structuredClone(conversation), status: 200, statusText: "OK", headers: {}, config: request };
   }
   if (request.method === "post" && request.url === "https://sheet.invalid/measurement-post-call-test") {
     const body = JSON.parse(request.data);
+    if (body.action === "request_maya_info_email_approval_v1") {
+      measurementWrites.push(body);
+      return { data: { ok: true, approval_id: "f645697d-ee0b-40c8-a3dd-0aee4e3892cb", approval_state: "pending",
+        conversation_id: body.conversation_id, row: body.row }, status: 200, statusText: "OK", headers: {}, config: request };
+    }
     if (body.action === "process_voice_queue" || (body.rowNumber === 123 && body.callAttemptNumber === 1)) {
       measurementWrites.push(body);
       const data = body.action === "process_voice_queue" ? { ok: true } : {
@@ -469,6 +474,44 @@ axios.defaults.adapter = async (request) => {
 after(() => {
   axios.defaults.adapter = originalAdapter;
   assert.deepEqual(unexpectedRequests, []);
+});
+
+test("only the final successful Maya information tool receipt queues an approval for the confirmed recipient", async () => {
+  const { processPostCallOutcomeFromConversationId } = await import("../src/lib/elevenLabsPostCall");
+  for (const [tag, scenario] of [["ready", "ready"], ["cancelled", "cancelled"], ["unconfirmed", "unconfirmed"], ["test", "test"]]) {
+    const id = "conv_fictionalemail" + tag;
+    const email = "fictional@example.invalid";
+    const receipt = { role: "agent", tool_results: [{ tool_name: "information_requested", request_id: "request-one",
+      is_error: false, is_blocked: false, result_value: JSON.stringify({ ok: true, requestCaptured: true, email }) }] };
+    measurementConversations.set(id, {
+      conversation_id: id, status: "done", has_user_audio: true,
+      metadata: { start_time_unix_secs: 1797850000, call_duration_secs: 50 },
+      conversation_initiation_client_data: { dynamic_variables: {
+        rowNumber: 123, callAttemptNumber: 1, agentName: "Alex Example", listingAddress: "2 Fictional Street",
+        phone: "+12175550101", email: "different@example.invalid", testMode: scenario === "test",
+      } },
+      transcript: [
+        { role: "agent", message: "Are you the listing agent for Fictional Street?" },
+        { role: "user", message: "Yes, please email me more information." },
+        { role: "agent", message: "Is fictional@example.invalid the best email?" },
+        { role: "user", message: "Yes, that is my email." },
+        { role: "agent", tool_calls: [{ tool_name: "information_requested", request_id: "request-one", parameters: { email } }] },
+        ...(scenario === "unconfirmed" ? [] : [receipt]),
+        ...(scenario === "cancelled" ? [{ role: "user", message: "Never mind, please don't send that." }] : []),
+      ],
+    });
+    try {
+      const before = measurementWrites.length;
+      assert.equal(await processPostCallOutcomeFromConversationId(id, {
+        requestQueueRefill, postSheetUpdate: async () => {},
+      }), true);
+      const approvals = measurementWrites.slice(before).filter(body => body.action === "request_maya_info_email_approval_v1");
+      assert.equal(approvals.length, scenario === "ready" ? 1 : 0);
+      if (scenario === "ready") assert.equal(approvals[0].email, email);
+    } finally {
+      measurementConversations.delete(id);
+    }
+  }
 });
 
 const rodrigoConversation = {

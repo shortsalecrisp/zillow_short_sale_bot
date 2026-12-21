@@ -187,9 +187,7 @@ axios.defaults.adapter = async (request) => {
       pendingWrites.push({
         body,
         finish: (fail = false) => fail ? reject(new Error("Synthetic pending write failure")) :
-          resolve({ data: body.action === "request_info_email_approval"
-            ? { ok: true, approval_id: "synthetic-approval", agent_email: body.email }
-            : { ok: true }, status: 200, statusText: "OK", headers: {}, config: request }),
+          resolve({ data: { ok: true }, status: 200, statusText: "OK", headers: {}, config: request }),
       });
     });
   }
@@ -370,20 +368,19 @@ for (const callbackTime of ["tomorrow at two Pacific", "asap"]) {
   });
 }
 
-test("information HTTP response queues both the sheet write and an idempotent owner approval", async () => {
+test("information HTTP response queues the sheet write but defers approval until a final receipt", async () => {
   const before = pendingWrites.length;
   try {
     const response = await invokeRequestTool("/tool/information-requested", {});
     assert.deepEqual(response, buildElevenLabsInformationRequestResponse("morgan@example.invalid"));
-    assert.equal(pendingWrites.length, before + 2);
+    assert.equal(pendingWrites.length, before + 1);
     const queued = pendingWrites.slice(before).map((write) => write.body);
     assert.deepEqual(queued.find((body) => body.callResult === "information_requested"), {
       rowNumber: 123, callAttemptNumber: 1, callResult: "information_requested", responseStatus: "Information requested - handoff ready",
       leadStatusCode: "G", callbackRequested: "", callbackTime: "", liveTransferRequested: "", liveTransferCompleted: "",
       voiceNotes: "Synthetic caller request.",
     });
-    assert.equal(queued.find((body) => body.action === "request_info_email_approval")?.conversation_id,
-      "conv_1234567890abcdefghijklmnopqr");
+    assert.equal(queued.some((body) => /approval/.test(String(body.action || ""))), false);
     pendingWrites.slice(before).forEach((write) => write.finish());
     await new Promise(setImmediate);
     assert.equal(response.persistenceStatus, "queued", "The initial receipt represents queueing, not its later outcome");

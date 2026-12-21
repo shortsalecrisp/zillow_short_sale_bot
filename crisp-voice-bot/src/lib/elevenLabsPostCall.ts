@@ -11,7 +11,6 @@ import {
   recordTelnyxD17Failure,
   resetProviderCircuit,
 } from "./providerCircuitBreaker";
-import { sendInformationOwnerAlertEmail } from "./sendCallbackEmail";
 import { voiceCallbackAlerts } from "./voiceCallbackAlerts";
 import { sendCallTranscriptEmail } from "./sendCallTranscriptEmail";
 import { notifyMissingHandoffReview, type MissingHandoffReview } from "./voiceHandoffReviewAlert";
@@ -22,6 +21,7 @@ import { getAcceptedLiveTransferOffer, hasClearLiveTransferConsent, isMisfiredLi
 import { looksLikeCallEndingRequest, looksLikeDoNotCall } from "./elevenLabsDoNotCall";
 import { completedMailboxGreetings, hasReciprocalListingConversation, hasScreeningMailboxHandoff, hasTerminalCarrierUnavailable, hasTerminalGoogleCallAssistUnavailable, hasTerminalMailboxDeliveryFailure, hasTerminalRecordedMailbox, isAutomatedMessageTakerConversation, isClippedScreeningInstruction, isCompletedRecordedMailboxGreeting, isRecordingOrScreeningArtifact, isRecordingTimerEvent, isScreeningNameEcho } from "./elevenLabsRecordingState";
 import { requestInfoEmailApproval } from "./requestInfoEmailApproval";
+import { normalizePhoneToE164 } from "./voiceSheet";
 import { postSheetUpdate, requestVoiceQueueRefill } from "./sheetUpdateClient";
 import { updateVoiceLeadRow } from "./updateVoiceLeadRow";
 import { isFinalUnansweredVoiceResult } from "./voiceFinalUnanswered";
@@ -203,6 +203,28 @@ export function extractInformationRequestEmail(conversation: ElevenLabsConversat
         return email;
       }
     }
+  }
+  return "";
+}
+
+function confirmedFinalInformationEmail(conversation: ElevenLabsConversation): string {
+  const turns = conversation.transcript ?? [];
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    const call = turns[i].tool_calls?.find(tool => (tool.tool_name ?? tool.name) === "information_requested");
+    if (!call) continue;
+    const email = extractInformationRequestEmail({ transcript: [turns[i]] });
+    if (!email || typeof call.request_id !== "string" || !call.request_id) return "";
+    const finalTurns = turns.slice(i);
+    if (finalTurns.some(turn => turn.role === "user" && turn.message &&
+      /\b(?:cancel|never mind|no longer|wrong email|different email|(?:don't|do not) (?:email|send|contact))\b/i.test(normalizeText(turn.message)))) return "";
+    return finalTurns.some(turn => turn.tool_results?.some(result => {
+      if (result.tool_name !== "information_requested" || result.request_id !== call.request_id ||
+          result.is_error === true || result.is_blocked === true) return false;
+      try {
+        const value = result.result ?? JSON.parse(result.result_value ?? "null");
+        return value?.ok === true && value.requestCaptured === true && value.email?.toLowerCase() === email;
+      } catch { return false; }
+    })) ? email : "";
   }
   return "";
 }
@@ -3309,34 +3331,31 @@ async function processPostCallOutcomeForConversationUnlocked(
       voiceNotes: buildPerformanceNotes(outcome),
     });
 
-    try {
-      await requestInfoEmailApproval({
-        rowNumber: metadata.rowNumber,
-        phone: metadata.dialedPhone,
-        email: extractInformationRequestEmail(conversation) || metadata.email,
-        conversationId,
-        conversationSummary: summary,
-        conversationTranscript: fullTranscript,
-      });
-    } catch (error) {
-      logger.error("Information email approval could not be created; sending manual-action alert", {
-        conversationId,
-        rowNumber: metadata.rowNumber,
-        message: error instanceof Error ? error.message : String(error),
-      });
-      await sendInformationOwnerAlertEmail({
-        agentName: metadata.fullName,
-        phone: metadata.dialedPhone,
-        email: extractInformationRequestEmail(conversation) || metadata.email,
-        listingAddress: metadata.listingAddress,
-        rowNumber: metadata.rowNumber,
-        subject: `ACTION REQUIRED - INFORMATION EMAIL APPROVAL FAILED - ${metadata.fullName}`,
-        handoffType: "Information Request",
-        conversationDescription: summary,
-        conversationTranscript: fullTranscript,
-        conversationId,
-        details: "The approval draft could not be created automatically. Review this request and send the information manually.",
-      });
+    const providerStartedAtUnix = conversation.metadata?.start_time_unix_secs;
+    const requestedPhone = normalizePhoneToE164(metadata.requestedPhone);
+    const confirmedEmail = confirmedFinalInformationEmail(conversation);
+    if (conversation.status === "done" && Number(conversation.metadata?.call_duration_secs) > 0 &&
+        !metadata.testMode && !metadata.providerProofCall && conversation.conversation_id === conversationId &&
+        typeof providerStartedAtUnix === "number" && confirmedEmail &&
+        requestedPhone && requestedPhone === normalizePhoneToE164(metadata.dialedPhone)) {
+      try {
+        await requestInfoEmailApproval({
+          rowNumber: metadata.rowNumber,
+          phone: metadata.dialedPhone,
+          email: confirmedEmail,
+          conversationId,
+          providerStartedAtUnix,
+          conversationSummary: summary,
+          conversationTranscript: fullTranscript,
+        });
+      } catch (error) {
+        // Apps Script owns the durable terminal alert claim for handled failures.
+        // Never send a second alert over SMTP on an ambiguous HTTP response.
+        logger.error("Maya final information email approval unconfirmed", {
+          conversationId, rowNumber: metadata.rowNumber,
+          message: error instanceof Error ? error.message : "Unknown approval error",
+        });
+      }
     }
 
     await sendTranscriptEmailIfEnabled({
@@ -3348,7 +3367,7 @@ async function processPostCallOutcomeForConversationUnlocked(
     });
 
     processedConversationIds.add(conversationId);
-    logger.info("ElevenLabs post-call fallback sent transcript-rich information request email", {
+    logger.info("ElevenLabs post-call recorded information request", {
       conversationId,
       rowNumber: metadata.rowNumber,
     });
