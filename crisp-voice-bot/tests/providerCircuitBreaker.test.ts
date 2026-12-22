@@ -82,3 +82,22 @@ test("one ElevenLabs LLM cascade failure opens its own circuit signature", () =>
   assert.equal(result.status.threshold, 1);
   assert.deepEqual(result.status.evidence.map((item) => item.rowNumber), [5589]);
 });
+
+test("reprocessing an LLM failure preserves the original alert and evidence", () => {
+  resetProviderCircuitForTests();
+  const evidence = failure(7682, "conv_original");
+  const opened = new Date("2026-12-22T21:02:49Z");
+  recordElevenLabsLlmFailure(evidence, opened);
+  assert.ok(claimProviderCircuitAlertAttempt(opened));
+  markProviderCircuitAlertSent(opened);
+
+  const repeated = recordElevenLabsLlmFailure(evidence, new Date("2026-12-22T21:04:00Z"));
+  assert.equal(repeated.justOpened, false);
+  assert.equal(repeated.status.consecutiveFailures, 1);
+  assert.equal(repeated.status.evidence.length, 1);
+  assert.equal(repeated.status.alertSentAt, opened.toISOString());
+  assert.equal(claimProviderCircuitAlertAttempt(new Date("2026-12-22T21:14:00Z")), undefined);
+
+  const distinct = recordElevenLabsLlmFailure(failure(7683, "conv_distinct"), new Date("2026-12-22T21:15:00Z"));
+  assert.equal(distinct.status.consecutiveFailures, 2);
+});

@@ -3145,7 +3145,9 @@ async function processPostCallOutcomeForConversationUnlocked(
 
   if (shouldTreatAsElevenLabsLlmFailure(conversation)) {
     const failureReason = getFailedConversationReason(conversation);
-    const outcome = buildVoiceResponseStatus("provider_llm_failure");
+    const placed = Number(conversation.metadata?.call_duration_secs) > 0;
+    const outcome = placed ? "ElevenLabs LLM failure after the call started - attempt preserved"
+      : buildVoiceResponseStatus("provider_llm_failure");
     const outcomeSummary = `${failureReason}${summary ? ` ${summary}` : ""}`.trim();
     const circuit = recordElevenLabsLlmFailure({
       conversationId,
@@ -3159,14 +3161,17 @@ async function processPostCallOutcomeForConversationUnlocked(
       callAttemptNumber: metadata.callAttemptNumber,
       callResult: "provider_llm_failure",
       responseStatus: outcome,
-      providerLlmFailure: true,
+      // A placed call has reached the recipient's line. Keep its exact attempt and
+      // close the cold lane using the existing guarded terminal receipt path.
+      ...(placed ? { voiceReceiptOnly: true } : { providerLlmFailure: true }),
       voiceNotes: buildPerformanceNotes(outcome, outcomeSummary),
     });
 
     processedConversationIds.add(conversationId);
     conversationsWithoutQueueRefill.add(conversationId);
     await ensureProviderCircuitAlert();
-    logger.error("ElevenLabs LLM provider failure; call attempt will not be counted", {
+    logger.error(placed ? "ElevenLabs LLM provider failure after call start; attempt preserved"
+      : "ElevenLabs LLM provider failure; call attempt will not be counted", {
       conversationId,
       rowNumber: metadata.rowNumber,
       callAttemptNumber: metadata.callAttemptNumber,

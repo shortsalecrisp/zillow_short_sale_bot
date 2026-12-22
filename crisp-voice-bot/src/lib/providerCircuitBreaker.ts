@@ -4,6 +4,7 @@ const LLM_FAILURE_SIGNATURE = "elevenlabs_llm_failure";
 const D17_WINDOW_MS = 10 * 60_000;
 const D17_TRIP_THRESHOLD = 2;
 const ALERT_RETRY_MS = 10 * 60_000;
+const immediateFailureConversations = new Set<string>();
 
 export type ProviderCircuitFailureEvidence = {
   conversationId: string;
@@ -131,6 +132,11 @@ function recordImmediateProviderFailure(
 ): { justOpened: boolean; status: ProviderCircuitStatus } {
   const justOpened = !state.open;
   const sameSignature = state.signature === signature;
+  if (justOpened || !sameSignature) immediateFailureConversations.clear();
+  if (immediateFailureConversations.has(evidence.conversationId)) {
+    return { justOpened: false, status: getProviderCircuitStatus() };
+  }
+  immediateFailureConversations.add(evidence.conversationId);
   state.open = true;
   state.signature = signature;
   state.consecutiveFailures = sameSignature ? Math.max(1, state.consecutiveFailures + 1) : 1;
@@ -167,6 +173,7 @@ export function markProviderCircuitAlertSent(now = new Date()): void {
 }
 
 export function resetProviderCircuit(reason: string, now = new Date()): ProviderCircuitStatus {
+  immediateFailureConversations.clear();
   state.open = false;
   state.signature = D17_SIGNATURE;
   state.consecutiveFailures = 0;
@@ -184,6 +191,7 @@ export function resetProviderCircuit(reason: string, now = new Date()): Provider
 }
 
 export function resetProviderCircuitForTests(): void {
+  immediateFailureConversations.clear();
   state.open = false;
   state.signature = D17_SIGNATURE;
   state.consecutiveFailures = 0;
