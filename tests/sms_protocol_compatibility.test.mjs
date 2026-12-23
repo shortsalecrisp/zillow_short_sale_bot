@@ -9,23 +9,26 @@ const frozen = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "fixtur
 // The owner-approved holiday gate may only insert these reviewed no-send checks.
 // Hash the remaining original function body so every other protocol byte stays frozen.
 const holidayInsertions = {
-  isUnifiedSmsAction_: ["    owner_holiday_policy: true,\n    apply_owner_holiday_policy: true,\n"],
+  isUnifiedSmsAction_: ["    owner_holiday_policy: true,\n    apply_owner_holiday_policy: true,\n",
+    "    owner_christmas_sms_policy: true,\n    apply_owner_christmas_sms_policy: true,\n"],
   handleUnifiedSmsPost_: [
     '    if (action === "owner_holiday_policy") return jsonOutput_({ ok: true, read_only: true, policy: getOwnerThanksgivingPolicyV38_() });\n' +
-    '    if (action === "apply_owner_holiday_policy") return jsonOutput_(applyOwnerThanksgivingPolicyV38_(body));\n'
+    '    if (action === "apply_owner_holiday_policy") return jsonOutput_(applyOwnerThanksgivingPolicyV38_(body));\n',
+    '    if (action === "owner_christmas_sms_policy") return jsonOutput_({ ok: true, read_only: true, policy: getOwnerChristmasSmsPolicyV40_() });\n' +
+    '    if (action === "apply_owner_christmas_sms_policy") return jsonOutput_(applyOwnerChristmasSmsPolicyV40_(body));\n'
   ],
   claimPendingSmsSendOnceV36_: [
-    '      var activeHoliday = thanksgivingFollowupPendingDecisionV38_(rows[activeIndex], new Date(now));\n' +
+    '      var activeHoliday = scheduledSmsHolidayPendingDecisionV40_(rows[activeIndex], new Date(now));\n' +
     '      if (activeHoliday) {\n' +
     '        rows[activeIndex] = deferThanksgivingFollowupV38_(sheet, activeIndex + 2, rows[activeIndex], activeHoliday);\n' +
     '        continue;\n      }\n',
-    '      var followupHoliday = thanksgivingFollowupPendingDecisionV38_(rows[i], new Date(now));\n' +
+    '      var followupHoliday = scheduledSmsHolidayPendingDecisionV40_(rows[i], new Date(now));\n' +
     '      if (followupHoliday) {\n' +
     '        rows[i] = deferThanksgivingFollowupV38_(sheet, sheetRow, rows[i], followupHoliday);\n' +
     '        retryableFeaturePending = true;\n        continue;\n      }\n'
   ],
   markPendingSmsSendStartedV10_: [
-    '  var holiday = thanksgivingFollowupPendingDecisionV38_(match.values, new Date());\n' +
+    '  var holiday = scheduledSmsHolidayPendingDecisionV40_(match.values, new Date());\n' +
     '  if (holiday) {\n' +
     '    if (String(match.values[1]) === "send_started" || match.values[13]) return {\n' +
     '      ok: false, should_send: false, retryable: false, status: String(match.values[1]),\n' +
