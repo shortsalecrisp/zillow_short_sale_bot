@@ -32,14 +32,32 @@ type MutableProviderCircuitState = ProviderCircuitStatus & {
   lastAlertAttemptAt?: string;
 };
 
-const state: MutableProviderCircuitState = {
-  open: false,
-  signature: D17_SIGNATURE,
-  consecutiveFailures: 0,
-  threshold: D17_TRIP_THRESHOLD,
-  windowMinutes: D17_WINDOW_MS / 60_000,
-  evidence: [],
-};
+// A release can carry an already-open circuit across process replacement.
+// Store only the operational hold, never phone, lead or conversation evidence.
+export function initialProviderCircuitState(bootHold: string | undefined): MutableProviderCircuitState {
+  if (bootHold === undefined) {
+    return {
+      open: false, signature: D17_SIGNATURE, consecutiveFailures: 0,
+      threshold: D17_TRIP_THRESHOLD, windowMinutes: D17_WINDOW_MS / 60_000, evidence: [],
+    };
+  }
+  const hold = JSON.parse(bootHold);
+  if (!hold || ![D17_SIGNATURE, QUOTA_SIGNATURE, LLM_FAILURE_SIGNATURE].includes(hold.signature) ||
+      !Number.isSafeInteger(hold.consecutiveFailures) || hold.consecutiveFailures < 1 ||
+      typeof hold.openedAt !== "string" || !Number.isFinite(Date.parse(hold.openedAt)) ||
+      typeof hold.alertSentAt !== "string" || !Number.isFinite(Date.parse(hold.alertSentAt)) ||
+      Date.parse(hold.alertSentAt) < Date.parse(hold.openedAt)) {
+    throw new Error("Invalid VOICE_PROVIDER_CIRCUIT_BOOT_HOLD; refusing to start without the existing hold");
+  }
+  const isD17 = hold.signature === D17_SIGNATURE;
+  return {
+    open: true, signature: hold.signature, consecutiveFailures: hold.consecutiveFailures,
+    threshold: isD17 ? D17_TRIP_THRESHOLD : 1, windowMinutes: isD17 ? D17_WINDOW_MS / 60_000 : 0,
+    openedAt: hold.openedAt, alertSentAt: hold.alertSentAt, evidence: [],
+  };
+}
+
+const state = initialProviderCircuitState(process.env.VOICE_PROVIDER_CIRCUIT_BOOT_HOLD);
 
 function iso(now: Date): string {
   return now.toISOString();

@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   claimProviderCircuitAlertAttempt,
   getProviderCircuitStatus,
+  initialProviderCircuitState,
   markProviderCircuitAlertSent,
   recordElevenLabsLlmFailure,
   recordProviderQuotaFailure,
@@ -10,6 +11,19 @@ import {
   resetProviderCircuit,
   resetProviderCircuitForTests,
 } from "../src/lib/providerCircuitBreaker";
+
+test("an existing open provider hold and already-sent alert survive a deploy", () => {
+  const hold = { signature: "elevenlabs_llm_failure", consecutiveFailures: 3,
+    openedAt: "2026-12-22T21:01:00Z", alertSentAt: "2026-12-22T21:02:00Z" };
+  assert.equal(initialProviderCircuitState(undefined).open, false);
+  assert.deepEqual(initialProviderCircuitState(JSON.stringify(hold)), {
+    ...hold, open: true, threshold: 1, windowMinutes: 0, evidence: [],
+  });
+  for (const invalid of ["", "null", JSON.stringify({ ...hold, signature: "unknown" }),
+    JSON.stringify({ ...hold, alertSentAt: undefined })]) {
+    assert.throws(() => initialProviderCircuitState(invalid));
+  }
+});
 
 function failure(rowNumber: number, conversationId: string) {
   return {
