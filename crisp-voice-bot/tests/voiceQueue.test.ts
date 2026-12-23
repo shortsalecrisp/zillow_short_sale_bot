@@ -503,6 +503,12 @@ test("weekend pilot respects local boundaries, sampling, cross-row holds and sha
   const candidate = (time: string) => q.getVoiceBotCallCandidateFromRowValues(7000, values, new Date(time));
   const saturday = "2026-12-26T15:30:00Z";
   const sunday = "2026-12-27T21:00:00Z";
+  for (const date of ["2026-12-24", "2026-12-25"]) {
+    const holiday = new Date(date + "T20:15:00Z");
+    assert.equal(q.isVoiceQueueDialingWindow(holiday), false);
+    const due = row("2026-12-23T21:00:00Z");
+    assert.equal(q.getVoiceBotCallCandidateFromRowValues(7000, due, holiday), undefined);
+  }
   assert.equal(candidate("2026-12-26T15:29:59Z"), undefined);
   assert.equal(candidate(saturday)?.callWindow, sat);
   assert.equal(candidate("2026-12-26T16:30:00Z"), undefined);

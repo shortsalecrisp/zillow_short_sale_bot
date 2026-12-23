@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+
+test("Christmas closures do not consume a missed-call business-day allowance", async () => {
+  const { getVoiceMissedWindowDeadline } = await import("../src/lib/voiceOverdueFallback");
+  const due = new Date("2026-12-23T14:15:00Z");
+  assert.equal(getVoiceMissedWindowDeadline(due, "America/New_York").toISOString(), "2026-12-29T14:45:00.000Z");
+});
 import type { AxiosInstance } from "axios";
 import type { sheets_v4 } from "googleapis";
 
