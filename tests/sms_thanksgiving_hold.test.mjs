@@ -93,7 +93,8 @@ test('later not-before and ambiguous-send history cannot be shortened or overwri
 });
 
 test('enqueue, existing lease, new claim and final send each invoke the hold guard',()=>{
-  assert.equal((source.match(/thanksgivingFollowupPendingDecisionV38_\(/g)||[]).length,5);
+  assert.equal((source.match(/scheduledSmsHolidayPendingDecisionV40_\(/g)||[]).length,6);
+  assert.equal((source.match(/thanksgivingFollowupPendingDecisionV38_\(/g)||[]).length,2);
   const routes=fs.readFileSync(new URL('../apps_script/zz_unified_post.js',import.meta.url),'utf8');
   assert.ok(routes.indexOf('validateToken_(body.token)')<routes.indexOf('applyOwnerThanksgivingPolicyV38_(body)'));
   assert.ok(routes.indexOf('applyOwnerThanksgivingPolicyV38_(body)')<routes.indexOf('appendSmsDebugLog_("doPost_start"'));

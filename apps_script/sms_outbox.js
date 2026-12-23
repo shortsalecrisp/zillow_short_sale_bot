@@ -166,6 +166,57 @@ function getOwnerThanksgivingPolicyV38_() {
   return policy;
 }
 
+function getOwnerChristmasSmsPolicyV40_() {
+  var disabled = { enabled: false, version: "christmas-sms-20261224-v1" };
+  if (typeof PropertiesService === "undefined") return disabled;
+  var raw = PropertiesService.getScriptProperties().getProperty("OWNER_CHRISTMAS_SMS_20261224_V1");
+  if (!raw) return disabled;
+  var policy = JSON.parse(raw);
+  if (Object.keys(policy).length !== 5 || policy.enabled !== true || policy.version !== disabled.version ||
+      policy.hold_start_at !== "2026-12-24T05:00:00Z" || policy.release_at !== "2026-12-26T17:00:00Z" ||
+      policy.inbound_replies_unchanged !== true) throw new Error("Owner Christmas SMS policy is malformed; outreach held");
+  return policy;
+}
+
+function applyOwnerChristmasSmsPolicyV40_(body) {
+  if (!body || body.confirmation !== "hold_initial_and_followup_sms_20261224_until_20261226_1200_et") {
+    return { ok: false, error: "Exact owner Christmas SMS confirmation required" };
+  }
+  var policy = { enabled: true, version: "christmas-sms-20261224-v1", hold_start_at: "2026-12-24T05:00:00Z",
+    release_at: "2026-12-26T17:00:00Z", inbound_replies_unchanged: true };
+  PropertiesService.getScriptProperties().setProperty("OWNER_CHRISTMAS_SMS_20261224_V1", JSON.stringify(policy));
+  return { ok: true, policy: getOwnerChristmasSmsPolicyV40_(), messages_sent: 0 };
+}
+
+function christmasOutreachPendingDecisionV40_(row, at) {
+  var raw = String(row && row[6] || "");
+  var proactive = /^__(?:initial_outreach|scheduled_followup|crm_followup)__:/.test(raw) ||
+    /^(?:initial-|followup-)/.test(String(row && row[3] || ""));
+  if (!proactive) return null;
+  var policy = getOwnerChristmasSmsPolicyV40_();
+  if (!policy.enabled) return null;
+  var now = new Date(at === undefined ? Date.now() : at).getTime();
+  if (!isFinite(now)) throw new Error("Christmas SMS hold requires a valid clock");
+  if (now < Date.parse(policy.hold_start_at) || now >= Date.parse(policy.release_at)) return null;
+  return { eligible: false, retryable: true, not_before: new Date(policy.release_at),
+    reason: "Owner Christmas SMS hold until Saturday December 26 at noon Eastern" };
+}
+
+function scheduledSmsHolidayPendingDecisionV40_(row, at) {
+  return christmasOutreachPendingDecisionV40_(row, at) || thanksgivingFollowupPendingDecisionV38_(row, at);
+}
+
+function proactiveSmsQueueAgeMsV40_(row, at) {
+  var created = new Date(row[0]).getTime();
+  var age = at - created;
+  var policy = getOwnerChristmasSmsPolicyV40_();
+  if (!policy.enabled) return age;
+  // Pause only the queue-expiry clock, never the original reply/control cutoff.
+  var start = Math.max(created, Date.parse(policy.hold_start_at));
+  var end = Math.min(at, Date.parse(policy.release_at));
+  return age - Math.max(0, end - start);
+}
+
 function applyOwnerThanksgivingPolicyV38_(body) {
   if (!body || body.confirmation !== "pause_followups_until_20261127_0900_local") {
     return { ok: false, error: "Exact owner Thanksgiving confirmation required" };
@@ -927,11 +978,17 @@ function enqueueInitialSmsV13_(body, webhookRequestId) {
     }
     var localWindow = initialSmsLocalWindowDecisionV27_(identity.recipient_time_zone, new Date());
     var metadata = "__initial_outreach__:" + JSON.stringify(identity);
-    sheet.appendRow([
+    var initialPendingRow = [
       new Date(), "queued", requestId, messageId, phone, replyText, metadata,
       "", localWindow.eligible ? new Date() : localWindow.not_before, 0, "", "", "", "", "",
       localWindow.eligible ? "" : localWindow.reason, "", crmRow, ""
-    ]);
+    ];
+    var initialHoliday = scheduledSmsHolidayPendingDecisionV40_(initialPendingRow, new Date());
+    if (initialHoliday) {
+      initialPendingRow[8] = new Date(Math.max(new Date(initialPendingRow[8]).getTime(), initialHoliday.not_before.getTime()));
+      initialPendingRow[15] = initialHoliday.reason;
+    }
+    sheet.appendRow(initialPendingRow);
     return {
       ok: true,
       queued: true,
@@ -1094,7 +1151,7 @@ function enqueueFollowupSmsV13_(body, webhookRequestId) {
       new Date(), "queued", requestId, messageId, phone, replyText, metadata,
       "", new Date(), 0, "", "", "", "", "", "", "", crmRow, ""
     ];
-    var followupHoliday = thanksgivingFollowupPendingDecisionV38_(followupPendingRow, new Date());
+    var followupHoliday = scheduledSmsHolidayPendingDecisionV40_(followupPendingRow, new Date());
     if (followupHoliday) {
       followupPendingRow[8] = followupHoliday.not_before;
       followupPendingRow[15] = followupHoliday.reason;
@@ -3339,7 +3396,7 @@ function claimPendingSmsSendOnceV36_(body, storageRead) {
         rows[activeIndex] = deferInitialSmsPendingRowV27_(sheet, activeIndex + 2, rows[activeIndex], activeInitialWindow);
         continue;
       }
-      var activeHoliday = thanksgivingFollowupPendingDecisionV38_(rows[activeIndex], new Date(now));
+      var activeHoliday = scheduledSmsHolidayPendingDecisionV40_(rows[activeIndex], new Date(now));
       if (activeHoliday) {
         rows[activeIndex] = deferThanksgivingFollowupV38_(sheet, activeIndex + 2, rows[activeIndex], activeHoliday);
         continue;
@@ -3403,7 +3460,7 @@ function claimPendingSmsSendOnceV36_(body, storageRead) {
         retryableFeaturePending = true;
         continue;
       }
-      var followupHoliday = thanksgivingFollowupPendingDecisionV38_(rows[i], new Date(now));
+      var followupHoliday = scheduledSmsHolidayPendingDecisionV40_(rows[i], new Date(now));
       if (followupHoliday) {
         rows[i] = deferThanksgivingFollowupV38_(sheet, sheetRow, rows[i], followupHoliday);
         retryableFeaturePending = true;
@@ -3551,7 +3608,7 @@ function markPendingSmsSendStartedV10_(body, decisionLocked, requestStartedAt) {
     throw err;
   }
   if (!match.ok) return match;
-  var holiday = thanksgivingFollowupPendingDecisionV38_(match.values, new Date());
+  var holiday = scheduledSmsHolidayPendingDecisionV40_(match.values, new Date());
   if (holiday) {
     if (String(match.values[1]) === "send_started" || match.values[13]) return {
       ok: false, should_send: false, retryable: false, status: String(match.values[1]),
@@ -3974,7 +4031,7 @@ function getPendingSmsStaleReason_(outboxRow, decisionCapture, lockedPendingRows
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(crmMetadata.crm_prospect_id || "")) ||
         normalizePhone_(crmMetadata.phone) !== phone) return "CRM follow-up identity is invalid";
     var queuedAt = new Date(outboxRow[0]).getTime();
-    if (!queuedAt || Date.now() - queuedAt > 30 * 60 * 1000) return "CRM follow-up expired before handset send";
+    if (!queuedAt || proactiveSmsQueueAgeMsV40_(outboxRow, Date.now()) > 30 * 60 * 1000) return "CRM follow-up expired before handset send";
   }
   var sheet = getSheet_();
   var data = getSheetData_(sheet);
@@ -4000,7 +4057,7 @@ function getPendingSmsStaleReason_(outboxRow, decisionCapture, lockedPendingRows
           return "CRM lead is suppressed from outreach";
         }
         var queuedAt = new Date(outboxRow[0]).getTime();
-        if (!queuedAt || Date.now() - queuedAt > 30 * 60 * 1000) return "Owner-approved follow-up expired before handset send";
+        if (!queuedAt || proactiveSmsQueueAgeMsV40_(outboxRow, Date.now()) > 30 * 60 * 1000) return "Owner-approved follow-up expired before handset send";
         var inboundQueue = getSmsSpreadsheet_().getSheetByName("sms_inbound_queue");
         if (inboundQueue && inboundQueue.getLastRow() > 1) {
           var inboundRows = inboundQueue.getRange(2, 1, inboundQueue.getLastRow() - 1, 8).getValues();
