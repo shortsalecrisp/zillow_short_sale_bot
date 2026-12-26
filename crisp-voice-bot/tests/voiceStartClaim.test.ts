@@ -98,3 +98,25 @@ test("the production probe uses an isolated record and leaves no metadata behind
   assert.deepEqual(result.results.sort(), ["held", "won"]);
   assert.equal(sheet.records.size, 0);
 });
+
+test("a transient resolved-claim read retries and releases only the matching pair", async () => {
+  const sheet = sharedSheets();
+  const writer = createVoiceStartClaimStore(sheet.client(), "shared");
+  const owner = await writer.acquire(identity);
+  if (owner.status !== "won") throw new Error("expected ownership");
+
+  const client = sheet.client();
+  const get = client.developerMetadata.get;
+  let reads = 0;
+  Object.assign(client.developerMetadata, {
+    get: async (...args: unknown[]) => {
+      if (++reads === 1) throw { response: { status: 503 } };
+      return Reflect.apply(get, client.developerMetadata, args);
+    },
+  });
+  const recovery = createVoiceStartClaimStore(client, "shared");
+
+  assert.equal(await recovery.releaseResolved(identity, owner.requestId), true);
+  assert.equal(reads, 2);
+  assert.equal(sheet.records.size, 0);
+});

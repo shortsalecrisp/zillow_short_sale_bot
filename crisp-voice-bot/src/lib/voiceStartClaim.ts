@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { setTimeout as wait } from "node:timers/promises";
 import type { sheets_v4 } from "googleapis";
 import { normalizePhoneToE164 } from "./voiceSheet";
 
@@ -109,13 +110,28 @@ export function createVoiceStartClaimStore(api: sheets_v4.Resource$Spreadsheets,
       const phone = normalizePhoneToE164(identity.phone);
       if (!phone || !requestId) return false;
       const { id } = target(CLAIM_KEY, phone);
+      const settle = async () => {
+        try {
+          const { data } = await api.developerMetadata.get({ spreadsheetId, metadataId: id }, { timeout: 8_000, retry: false });
+          const claim = { id, rowId: target(ROW_KEY, String(identity.rowNumber)).id, key: data.metadataKey ?? "", value: data.metadataValue ?? "" };
+          return sameRecord(data, claim) && ownsVoiceStartClaim(claim, identity, requestId) && await release(claim);
+        } catch (error) {
+          if ((error as { response?: { status?: number } })?.response?.status === 404) return false;
+          throw error;
+        }
+      };
+
       try {
-        const { data } = await api.developerMetadata.get({ spreadsheetId, metadataId: id }, { timeout: 8_000, retry: false });
-        const claim = { id, rowId: target(ROW_KEY, String(identity.rowNumber)).id, key: data.metadataKey ?? "", value: data.metadataValue ?? "" };
-        return sameRecord(data, claim) && ownsVoiceStartClaim(claim, identity, requestId) && await release(claim);
+        return await settle();
       } catch (error) {
-        if ((error as { response?: { status?: number } })?.response?.status === 404) return false;
-        throw error;
+        const fault = error as { code?: string; response?: { status?: number } } | undefined;
+        const transient = [408, 429, 500, 502, 503, 504].includes(fault?.response?.status ?? 0) ||
+          ["ECONNABORTED", "ECONNRESET", "ETIMEDOUT"].includes(fault?.code ?? "");
+        if (!transient) throw error;
+
+        // Reload ownership before retrying a delete whose acknowledgement may have been lost.
+        await wait(500);
+        return settle();
       }
     },
     async probe() {

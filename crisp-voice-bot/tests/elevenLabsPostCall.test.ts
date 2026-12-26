@@ -2632,3 +2632,38 @@ for (const scenario of [
     }
   });
 }
+
+test("a placed LLM failure writes the verified receipt without reopening the cold lane", async () => {
+  const { processPostCallOutcomeFromConversationId } = await import("../src/lib/elevenLabsPostCall");
+  const { resetProviderCircuitForTests } = await import("../src/lib/providerCircuitBreaker");
+  const id = "conv_measurement_placed_llm_failure";
+  const updates: Array<Record<string, unknown>> = [];
+  measurementConversations.set(id, {
+    conversation_id: id,
+    status: "failed",
+    metadata: {
+      call_duration_secs: 31,
+      accepted_time_unix_secs: 1797973279,
+      error: { code: 1002, error_type: "llm_error" },
+    },
+    conversation_initiation_client_data: { dynamic_variables: {
+      rowNumber: 7682, callAttemptNumber: 1, agentName: "Synthetic Agent",
+      listingAddress: "123 Fictional Street", phone: "+12025550123", testMode: true,
+    } },
+  });
+
+  try {
+    assert.equal(await processPostCallOutcomeFromConversationId(id, {
+      postSheetUpdate: async payload => { updates.push(payload); },
+      requestQueueRefill: async () => { throw new Error("Unexpected dispatch refill"); },
+    }), true);
+    assert.equal(updates.length, 1);
+    assert.equal(updates[0].callResult, "provider_llm_failure");
+    assert.equal(updates[0].voiceReceiptOnly, true);
+    assert.equal(updates[0].providerLlmFailure, undefined);
+    assert.equal((updates[0].voiceTerminalReceipt as { conversationId?: string }).conversationId, id);
+  } finally {
+    measurementConversations.delete(id);
+    resetProviderCircuitForTests();
+  }
+});
