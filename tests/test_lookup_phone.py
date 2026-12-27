@@ -378,6 +378,13 @@ def test_bot_min_normalizes_apify_full_address_string_schema():
     assert row["zip"] == "33579"
 
 
+@pytest.mark.parametrize("phone", ["702-000-0000", "511-902-6700", "214-748-3647"])
+def test_search_and_rapid_phone_candidates_reject_extraction_artifacts(phone):
+    assert not bot_min.fmt_phone(phone)
+    assert not bot_min.valid_phone(phone)
+    assert not bot_min._rapid_plausible_phone(phone)
+
+
 def test_build_q_phone_prefers_locality_tokens():
     queries = bot_min.build_q_phone(
         "Antonio Flores",
@@ -924,7 +931,7 @@ def test_cloudmersive_boost_applied_to_mobile(monkeypatch):
 
 
 def test_trusted_contact_pages_not_penalized(monkeypatch):
-    mobile_number = "555-101-2020"
+    mobile_number = "555-201-2020"
 
     def fake_rapid_property(zpid):
         return {}
@@ -1592,7 +1599,7 @@ def test_lookup_email_fallback_accepts_agent_match(monkeypatch):
 
 
 def test_lookup_phone_uses_override(monkeypatch):
-    override_payload = {"jane agent|CA": {"phone": "555-101-2020"}}
+    override_payload = {"jane agent|CA": {"phone": "555-201-2020"}}
     monkeypatch.setenv("CONTACT_OVERRIDE_JSON", json.dumps(override_payload))
 
     bot_min.cache_p.clear()
@@ -1609,7 +1616,7 @@ def test_lookup_phone_uses_override(monkeypatch):
 
     result = bot_min.lookup_phone("Jane Agent", "CA", {"zpid": "12345"})
 
-    assert result["number"] == "555-101-2020"
+    assert result["number"] == "555-201-2020"
     assert result["confidence"] == "high"
     assert result["source"] == "override"
 
@@ -2105,7 +2112,7 @@ def test_process_rows_deletes_raced_duplicate_before_text(monkeypatch):
     monkeypatch.setattr(
         bot_min,
         "lookup_phone",
-        lambda *args, **kwargs: {"number": "555-444-3333", "confidence": "high", "reason": ""},
+        lambda *args, **kwargs: {"number": "555-444-3333", "confidence": "high", "source": "override"},
     )
     monkeypatch.setattr(
         bot_min,
@@ -2528,3 +2535,51 @@ def test_real_intake_reaches_normal_downstream_gates(monkeypatch, pilot_origin, 
 
 def test_negative_price_phrase_is_not_positive_short_sale_evidence():
     assert not bot_min.is_short_sale("Listing price is not an approved short sale price.")
+
+
+@pytest.mark.parametrize("number,source", [
+    ("202-000-0000", "search_candidate"),
+    ("511-902-6700", "rapid_fallback"),
+    ("214-748-3647", "search_unverified"),
+    ("202-555-0123", "rapid_fallback"),
+    ("202-555-0123", "search_candidate"),
+    ("202-555-0123", "rapid_contact_cloudmersive_mobile"),
+])
+def test_unattributed_phone_never_reaches_sheet_or_sender(monkeypatch, number, source):
+    monkeypatch.setattr(bot_min, "seen_agents", set())
+    monkeypatch.setattr(bot_min, "seen_phones", set())
+    monkeypatch.setattr(bot_min, "is_short_sale", lambda *_: True)
+    monkeypatch.setattr(bot_min, "is_active_listing", lambda *_: True)
+    monkeypatch.setattr(bot_min, "load_seen_contacts", lambda *a, **kw: (set(), set()))
+    monkeypatch.setattr(bot_min, "_find_existing_phone_row", lambda *a, **kw: None)
+    monkeypatch.setattr(bot_min, "phone_exists", lambda *_: False)
+    monkeypatch.setattr(bot_min, "lookup_email", lambda *_: {"email": "jane@example.com"})
+    monkeypatch.setattr(bot_min, "lookup_phone", lambda *_: {
+        "number": number, "source": source, "confidence": "high", "verified_mobile": True})
+    monkeypatch.setattr(bot_min, "_rapid_contact_normalized", lambda *_: {
+        "data": {"listingAgent": {"name": "Other Agent", "agentPhone": number}}})
+    rows = []
+    monkeypatch.setattr(bot_min, "append_row", lambda row: rows.append(row) or 42)
+    monkeypatch.setattr(bot_min, "schedule_initial_sms", lambda *a: pytest.fail("unexpected send"))
+    bot_min.process_rows([dict(description="short sale", agentName="Jane Agent", state="DC",
+                               street="123 Elm St", city="Washington", zpid="test-123")], skip_dedupe=True)
+    assert rows[0][bot_min.COL_PHONE] == ""
+    assert rows[0][bot_min.COL_EMAIL] == "jane@example.com"
+    assert rows[0][bot_min.COL_CONTACT_REASON] == "agent_phone_attribution_required"
+
+
+def test_direct_agent_contact_requires_unique_non_office_number():
+    info = dict(number="202-555-0123", confidence="high", source="search_candidate")
+    listing = {"listingAgent": {"name": "Jane M Agent", "agentMobilePhone": "+1 202 555 0123"}}
+    assert bot_min._listing_phone_attributed("Jane Agent", info, listing, {})
+    assert not bot_min._listing_phone_attributed("Jane Agent", info, listing,
+        {"data": {"listed_by": {"name": "Jane Agent", "agentPhone": "202-555-0124"}}})
+    listing["officePhone"] = info["number"]
+    assert not bot_min._listing_phone_attributed("Jane Agent", info, listing, {})
+
+
+def test_phone_walk_never_truncates_long_ids_or_country_prefix():
+    data = {"agentPhone": "+1 202 555 0123", "agentMobilePhone": "2025550124789"}
+    phones, _, _ = bot_min._rapid_collect_contacts(data)
+    assert [p["value"] for p in phones] == ["202-555-0123"]
+    assert bot_min._secondary_collect_contacts(data)[0] == ["202-555-0123"]

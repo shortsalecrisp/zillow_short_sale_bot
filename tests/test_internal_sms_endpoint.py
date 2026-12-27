@@ -193,7 +193,7 @@ def _col_to_index(letters):
 
 def _row(
     *,
-    phone="555-111-2222",
+    phone="555-212-2222",
     email="",
     sent="",
     init_ts="",
@@ -300,11 +300,11 @@ def _import_webhook_server(monkeypatch, *, sender_result):
                 phone="555-222-3333",
                 address="123 Main St",
             ),
-            12: _row(phone="555-111-2212", sent="", verified=""),
-            13: _row(phone="555-111-2213", sent="x", init_ts="2026-05-22T08:00:00-04:00", verified="x"),
-            14: _row(phone="555-111-2214", sent="x", verified=""),
+            12: _row(phone="555-212-2212", sent="", verified=""),
+            13: _row(phone="555-212-2213", sent="x", init_ts="2026-05-22T08:00:00-04:00", verified="x"),
+            14: _row(phone="555-212-2214", sent="x", verified=""),
             15: _row(phone="", sent="", verified=""),
-            16: _row(phone="555-111-2216", sent="", init_ts="", verified="x"),
+            16: _row(phone="555-212-2216", sent="", init_ts="", verified="x"),
         }
     )
     workbook = FakeWorkbook(
@@ -426,7 +426,7 @@ def test_internal_initial_sms_requires_token(monkeypatch):
 
     response = client.post(
         "/internal/send-initial-sms",
-        json={"row": 12, "phone": "555-111-2212"},
+        json={"row": 12, "phone": "555-212-2212"},
     )
 
     assert response.status_code == 403
@@ -626,7 +626,7 @@ def test_internal_initial_sms_queues_and_waits_for_tasker_receipt_before_marking
         headers={"authorization": "Bearer secret-token"},
         json={
             "row": 12,
-            "phone": "555-111-2212",
+            "phone": "555-212-2212",
             "first": "Alex",
             "address": "123 Main",
             "mark_codex_verified": True,
@@ -639,7 +639,7 @@ def test_internal_initial_sms_queues_and_waits_for_tasker_receipt_before_marking
     assert body["request_id"] == "render-initial-12"
     assert sender.calls == [
         {
-            "to": "15551112212",
+            "to": "15552122212",
             "message": APPROVED_OPENER.format(first="Alex", address="123 Main"),
             "sms_type": "initial",
             "row_idx": 12,
@@ -682,7 +682,7 @@ def test_internal_initial_sms_does_not_mark_sheet_when_gateway_fails(monkeypatch
     response = client.post(
         "/internal/send-initial-sms",
         headers={"authorization": "Bearer secret-token"},
-        json={"row": 12, "phone": "555-111-2212"},
+        json={"row": 12, "phone": "555-212-2212"},
     )
 
     assert response.status_code == 502
@@ -704,11 +704,27 @@ def test_internal_initial_sms_rejects_already_sent_without_force(monkeypatch):
     response = client.post(
         "/internal/send-initial-sms",
         headers={"authorization": "Bearer secret-token"},
-        json={"row": 14, "phone": "555-111-2214"},
+        json={"row": 14, "phone": "555-212-2214"},
     )
 
     assert response.status_code == 409
     assert response.json()["detail"] == "initial_sms_already_marked"
+    assert sender.calls == []
+
+
+@pytest.mark.parametrize("phone", ["702-000-0000", "511-902-6700", "214-748-3647"])
+def test_internal_initial_sms_rejects_contact_extraction_artifacts(monkeypatch, phone):
+    module, _sheet, sender = _import_webhook_server(
+        monkeypatch, sender_result=FakeSendResult(success=True)
+    )
+    response = TestClient(module.app).post(
+        "/internal/send-initial-sms",
+        headers={"authorization": "Bearer secret-token"},
+        json={"row": 15, "phone": phone},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "invalid_phone"
     assert sender.calls == []
 
 
@@ -722,7 +738,7 @@ def test_internal_initial_sms_rejects_missing_row_phone(monkeypatch):
     response = client.post(
         "/internal/send-initial-sms",
         headers={"authorization": "Bearer secret-token"},
-        json={"row": 15, "phone": "555-111-2222"},
+        json={"row": 15, "phone": "555-212-2222"},
     )
 
     assert response.status_code == 409
@@ -767,7 +783,7 @@ def test_internal_initial_sms_suppresses_active_crisp_file(monkeypatch):
     response = client.post(
         "/internal/send-initial-sms",
         headers={"authorization": "Bearer secret-token"},
-        json={"row": 12, "phone": "555-111-2212"},
+        json={"row": 12, "phone": "555-212-2212"},
     )
 
     assert response.status_code == 200
@@ -787,7 +803,7 @@ def test_internal_initial_sms_force_resend_allows_already_sent_row(monkeypatch):
         headers={"authorization": "Bearer secret-token"},
         json={
             "row": 14,
-            "phone": "555-111-2214",
+            "phone": "555-212-2214",
             "force_resend": True,
             "mark_codex_verified": True,
         },
@@ -807,7 +823,7 @@ def test_force_resend_message_id_is_distinct_per_phone(monkeypatch):
         sender_result=FakeSendResult(success=True),
     )
     message = APPROVED_OPENER.format(first="Alex", address="123 Main")
-    old_phone = "15551112212"
+    old_phone = "15552122212"
     corrected_phone = "15552223333"
 
     original_id = module._initial_sms_message_id(12, message, old_phone, force_resend=False)
@@ -836,7 +852,7 @@ def test_internal_initial_sms_returns_already_verified_without_sending(monkeypat
     response = client.post(
         "/internal/send-initial-sms",
         headers={"authorization": "Bearer secret-token"},
-        json={"row": 13, "phone": "555-111-2213"},
+        json={"row": 13, "phone": "555-212-2213"},
     )
 
     assert response.status_code == 200
@@ -850,7 +866,7 @@ def test_internal_initial_sms_rejects_legacy_artifact_rows(monkeypatch):
         sender_result=FakeSendResult(success=True),
     )
     sheet.rows[9503] = _row(
-        phone="555-111-9503",
+        phone="555-212-9503",
         first="Pilot",
         address="1948 W Amy Drive",
         stable_id="free-756ed1b86267dbac",
@@ -860,7 +876,7 @@ def test_internal_initial_sms_rejects_legacy_artifact_rows(monkeypatch):
     response = client.post(
         "/internal/send-initial-sms",
         headers={"authorization": "Bearer secret-token"},
-        json={"row": 9503, "phone": "555-111-9503"},
+        json={"row": 9503, "phone": "555-212-9503"},
     )
 
     assert response.status_code == 409
@@ -879,7 +895,7 @@ def test_internal_initial_sms_sends_when_verified_but_not_marked_sent(monkeypatc
     response = client.post(
         "/internal/send-initial-sms",
         headers={"authorization": "Bearer secret-token"},
-        json={"row": 16, "phone": "555-111-2216"},
+        json={"row": 16, "phone": "555-212-2216"},
     )
 
     assert response.status_code == 200
@@ -1069,7 +1085,7 @@ def test_internal_initial_sms_deletes_later_duplicate_suppression_marker(monkeyp
         sender_result=FakeSendResult(success=True, status_code=200, response_text="OK"),
     )
     later_duplicate = _row(
-        phone="555-111-2212",
+        phone="555-212-2212",
         sent="",
         init_ts="",
         verified="x",
@@ -1089,7 +1105,7 @@ def test_internal_initial_sms_deletes_later_duplicate_suppression_marker(monkeyp
         headers={"authorization": "Bearer secret-token"},
         json={
             "row": 12,
-            "phone": "555-111-2212",
+            "phone": "555-212-2212",
             "first": "Alex",
             "address": "123 Main",
             "mark_codex_verified": True,
@@ -1119,7 +1135,7 @@ def test_initial_sms_queue_processes_pending_request_through_internal_send(monke
         json.dumps(
             {
                 "row": 12,
-                "phone": "555-111-2212",
+                "phone": "555-212-2212",
                 "first": "Alex",
                 "address": "123 Main",
                 "mark_codex_verified": True,
@@ -1138,7 +1154,7 @@ def test_initial_sms_queue_processes_pending_request_through_internal_send(monke
     assert processed == 1
     assert sender.calls == [
         {
-            "to": "15551112212",
+            "to": "15552122212",
             "message": APPROVED_OPENER.format(first="Alex", address="123 Main"),
             "sms_type": "initial",
             "row_idx": 12,
@@ -1230,7 +1246,7 @@ def test_internal_followup_sms_requires_token(monkeypatch):
 
     response = client.post(
         "/internal/send-followup-sms",
-        json={"phone": "555-111-2222", "message": "Custom follow-up"},
+        json={"phone": "555-212-2222", "message": "Custom follow-up"},
     )
 
     assert response.status_code == 403
@@ -1247,7 +1263,7 @@ def test_internal_followup_sms_queues_outbox_without_marking_until_receipt(monke
     response = client.post(
         "/internal/send-followup-sms",
         headers={"authorization": "Bearer secret-token"},
-        json={"row": 12, "phone": "555-111-2212", "message": "Custom follow-up"},
+        json={"row": 12, "phone": "555-212-2212", "message": "Custom follow-up"},
     )
 
     assert response.status_code == 200
@@ -1260,7 +1276,7 @@ def test_internal_followup_sms_queues_outbox_without_marking_until_receipt(monke
     assert body["outbound_persisted"] is False
     assert sender.calls == [
         {
-            "to": "15551112212",
+            "to": "15552122212",
             "message": "Custom follow-up",
             "sms_type": "followup_queued",
             "row_idx": 12,
@@ -1287,7 +1303,7 @@ def test_internal_followup_sms_for_form_lead_queues_outbox_without_gateway_send(
         json={
             "prospect_id": "e1f3e796-ff41-4c8c-8991-da6ca179d988",
             "recommendation_key": "followup:v1:form-lead:1",
-            "phone": "555-111-2212",
+            "phone": "555-212-2212",
             "message": "Approved follow-up",
         },
     )
@@ -1295,7 +1311,7 @@ def test_internal_followup_sms_for_form_lead_queues_outbox_without_gateway_send(
     assert response.status_code == 200
     assert response.json()["status"] == "queued"
     assert sender.calls == [{
-        "to": "15551112212",
+        "to": "15552122212",
         "message": "Approved follow-up",
         "sms_type": "followup_queued",
         "row_idx": None,
@@ -1314,7 +1330,7 @@ def test_internal_followup_sms_for_form_lead_requires_stable_identity(monkeypatc
     response = client.post(
         "/internal/send-followup-sms",
         headers={"authorization": "Bearer secret-token"},
-        json={"phone": "555-111-2212", "message": "Approved follow-up"},
+        json={"phone": "555-212-2212", "message": "Approved follow-up"},
     )
     assert response.status_code == 400
     assert sender.calls == []
@@ -1364,7 +1380,7 @@ def test_internal_followup_sms_rejects_empty_message(monkeypatch):
     response = client.post(
         "/internal/send-followup-sms",
         headers={"authorization": "Bearer secret-token"},
-        json={"phone": "555-111-2222", "message": "   "},
+        json={"phone": "555-212-2222", "message": "   "},
     )
 
     assert response.status_code == 400
