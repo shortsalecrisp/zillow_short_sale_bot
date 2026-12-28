@@ -220,7 +220,13 @@ type LocalParts = {
   weekday: string;
 };
 
-function getLocalParts(date: Date, timeZone: string): LocalParts {
+const localDateFormatters = new Map<string, Intl.DateTimeFormat>();
+const MAX_LOCAL_DATE_FORMATTERS = 32;
+
+function getLocalDateFormatter(timeZone: string): Intl.DateTimeFormat {
+  const cached = localDateFormatters.get(timeZone);
+  if (cached) return cached;
+
   const formatter = new Intl.DateTimeFormat("en-US", {
     timeZone,
     year: "numeric",
@@ -231,9 +237,17 @@ function getLocalParts(date: Date, timeZone: string): LocalParts {
     hour12: false,
     weekday: "short",
   });
+  // Queue scans repeatedly use the same listing time zones. Reusing the
+  // formatters avoids allocating a native ICU formatter for each conversion.
+  if (localDateFormatters.size >= MAX_LOCAL_DATE_FORMATTERS) localDateFormatters.clear();
+  localDateFormatters.set(timeZone, formatter);
+  return formatter;
+}
+
+function getLocalParts(date: Date, timeZone: string): LocalParts {
   const parts: Partial<LocalParts> = {};
 
-  for (const part of formatter.formatToParts(date)) {
+  for (const part of getLocalDateFormatter(timeZone).formatToParts(date)) {
     if (part.type !== "literal") {
       parts[part.type as keyof LocalParts] = part.value;
     }
