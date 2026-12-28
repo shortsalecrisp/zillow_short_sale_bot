@@ -2,7 +2,7 @@ import axios, { AxiosError, type AxiosInstance } from "axios";
 import { createHash, randomUUID } from "node:crypto";
 import { config } from "./config";
 import { rememberElevenLabsCallContext } from "./elevenLabsCallContext";
-import { VOICE_CONVERSATION_POLICY_VERSION, VOICE_RETURN_NUMBER_SPOKEN } from "./elevenLabsConversationPolicy";
+import { VOICE_NEEDS_QUESTION, VOICE_CONVERSATION_POLICY_VERSION, VOICE_RETURN_NUMBER_SPOKEN } from "./elevenLabsConversationPolicy";
 import { buildElevenLabsOpenerVariant } from "./elevenLabsOpenerVariant";
 import { scheduleElevenLabsPostCallFallback } from "./elevenLabsPostCall";
 import {
@@ -459,6 +459,7 @@ export function buildElevenLabsOutboundCallBody(params: {
   const voiceVariant = resolveElevenLabsVoiceVariant(params.metadata);
   const streetAddress = getStreetAddress(params.metadata.listingAddress);
   const openerVariant = resolveElevenLabsOpener(params.metadata, voiceVariant.assistantName);
+  const pilot = selectShortOpeningPilot(params.metadata);
   const dynamicVariables = {
     rowNumber: params.metadata.rowNumber,
     agentName: params.metadata.fullName,
@@ -476,7 +477,8 @@ export function buildElevenLabsOutboundCallBody(params: {
     assistantName: voiceVariant.assistantName,
     voiceVariant: voiceVariant.key,
     voiceName: voiceVariant.voiceName,
-    shortOpeningPilotArm: selectShortOpeningPilot(params.metadata),
+    shortOpeningPilotArm: pilot,
+    approvedServicePitch: pilot === "short" ? "Would help with the lender calls or paperwork be useful on this one?" : VOICE_NEEDS_QUESTION,
     openerVariant: openerVariant.key,
     openerVariantLabel: openerVariant.label,
     openerScript: openerVariant.script,

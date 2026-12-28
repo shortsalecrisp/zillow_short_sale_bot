@@ -391,9 +391,11 @@ test("M6 full observed transcript remains information-only without inventing DNC
   const id = "test-m6-information-only";
   conversations.set(id, call);
   const before = receivedWrites.length;
-  // Email is deliberately unconfigured. Assert only the preceding local mock
-  // outcome write; no send or completed post-call processing is claimed.
-  await assert.rejects(lib.processPostCallOutcomeFromConversationId(id, { postSheetUpdate: captureReviewedOutcome }), /Missing email alert config/);
+  // The current information-only path records the outcome without requiring SMTP.
+  // Keep queue refill local so the fixture cannot access Sheets.
+  assert.equal(await lib.processPostCallOutcomeFromConversationId(id, {
+    postSheetUpdate: captureReviewedOutcome, requestQueueRefill: async () => {},
+  }), true);
   assert.equal(receivedWrites.length, before + 1);
   assert.equal(receivedWrites.at(-1)!.callResult, "information_requested");
   assert.equal(receivedWrites.at(-1)!.leadStatusCode, "G");

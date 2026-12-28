@@ -1,3 +1,4 @@
+import { commitmentReview } from "./mayaCommitmentReview";
 import { MAYA_LISTING_CHECK, MAYA_SERVICE_CHECK, MAYA_JOIN_CHECK } from "./elevenLabsMayaTurns";
 import axios, { AxiosError } from "axios";
 import { isOfficeCallRoutingGreeting, isOrganizationServiceGreeting, matchesReviewedFirstName } from "./elevenLabsContactIdentity";
@@ -2689,6 +2690,7 @@ export function shouldTreatAsUnrelatedLiveBusiness(
 }
 
 export function shouldTreatAsAgentHungUp(conversation: ElevenLabsConversation): boolean {
+  if (commitmentReview(conversation.transcript).length) return false;
   if (
     shouldTreatAsRecordingArtifact(conversation) ||
     shouldTreatAsDoNotCall(conversation) ||
@@ -2892,6 +2894,10 @@ async function processPostCallOutcomeForConversationUnlocked(
 
   const summary = conversation.analysis?.transcript_summary ?? transcriptText(conversation);
   const fullTranscript = transcriptForEmail(conversation, metadata.assistantName ?? "Emmy");
+  const reviewFlags = commitmentReview(conversation.transcript);
+  if (reviewFlags.length) {
+    logger.warn("Maya commitment review required", {conversationId, rowNumber: metadata.rowNumber, reviewFlags});
+  }
   const expectedFirstName = metadata.firstName ?? metadata.fullName.split(/\s+/)[0] ?? "";
   const automatedMessageTaker = isAutomatedMessageTakerConversation(conversation.transcript ?? []);
   const terminalCallResult = getAuthoritativeTerminalCallResult(conversation, metadata.callAttemptNumber, {
@@ -3540,6 +3546,21 @@ async function processPostCallOutcomeForConversationUnlocked(
       rowNumber: metadata.rowNumber,
       callAttemptNumber: metadata.callAttemptNumber,
     });
+    return true;
+  }
+
+  // Keep actual contact decisions (including refusal) ahead of a quality incident.
+  if (reviewFlags.length && !shouldTreatAsNotInterested(conversation) &&
+      !shouldTreatAsVoicemail(conversation) && !shouldTreatAsNoAnswer(conversation) &&
+      !shouldTreatAsDoNotCall(conversation) && !shouldTreatAsCallback(conversation)) {
+    if (!["done", "failed"].includes(conversation.status ?? "")) return false;
+    const outcome = "Maya commitment needs owner review: " + reviewFlags.join(", ");
+    await persistSheetUpdate({
+      rowNumber: metadata.rowNumber, callAttemptNumber: metadata.callAttemptNumber,
+      callResult: "maya_commitment_review", responseStatus: outcome,
+      voiceNotes: buildPerformanceNotes(outcome),
+    });
+    processedConversationIds.add(conversationId);
     return true;
   }
 

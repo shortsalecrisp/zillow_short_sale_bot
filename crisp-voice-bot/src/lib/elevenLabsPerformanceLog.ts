@@ -1,3 +1,4 @@
+import { commitmentReview } from "./mayaCommitmentReview";
 import { MAYA_JOIN_CHECK, MAYA_LISTING_CHECK, MAYA_SERVICE_CHECK, MAYA_SERVICE_REASON } from "./elevenLabsMayaTurns";
 import type { CallMetadata } from "../types";
 import { isOfficeCallRoutingGreeting, isOrganizationServiceGreeting, matchesReviewedFirstName } from "./elevenLabsContactIdentity";
@@ -673,6 +674,7 @@ export function buildVoicePerformanceLog(input: BuildVoicePerformanceLogInput): 
       scheduledWindow: input.metadata.scheduledWindow ?? null,
       agentTimeZone: input.metadata.agentTimeZone ?? null,
       outcome: input.outcome,
+      commitmentReview: commitmentReview(input.conversation.transcript),
       status: input.conversation.status ?? null,
       terminationReason,
       errorCode: input.conversation.metadata?.error?.code ?? null,

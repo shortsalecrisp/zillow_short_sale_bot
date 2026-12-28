@@ -217,7 +217,7 @@ test("recovered production metrics retain the receipt's script phase rather than
   for (const release of ELEVENLABS_V4_PRODUCTION_RELEASES) {
     const result = await measurementLog({ metadata: { testMode: false }, conversation: {
       branch_id: ELEVENLABS_V4_PRODUCTION.branchId, version_id: release.versionId,
-      metadata: { call_duration_secs: 20, start_time_unix_secs: Math.ceil(Date.parse(release.releaseStartedAt) / 1000) },
+      metadata: { call_duration_secs: 20, start_time_unix_secs: Math.floor(Date.parse(release.releaseStartedAt) / 1000) + 1 },
     } });
     assert.equal(result.ttsProduction.finalReceiptMatched, true);
     assert.equal(result.ttsProduction.releaseId, release.releaseId);

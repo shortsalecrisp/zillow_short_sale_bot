@@ -215,6 +215,23 @@ export const R42_PRODUCTION = {
   ],
 };
 
+export const R43_PRODUCTION = {
+  ...R42_PRODUCTION,
+  protectedResourceHashes: {
+    ...R42_PRODUCTION.protectedResourceHashes,
+    phone_numbers: '1449b61f5a460f2d9825060b725133d5f242734fa983ef94050164919988a8ce',
+  },
+  cohort: 'maya_v4_production_20261228_r43',
+  startedAt: '2026-12-28T16:16:50.000Z',
+  sharedHash: '9d03e727ccfcad843eb153bc8b43d19a151a07da09f46991d8c933849788cc81',
+  workflowHash: 'a560363eb05111d7ffc1d644cd7528eaee0928a83bb7c63ccbbcc4ca300d803f',
+  protectedPlatformHash: '0e9b5598634b2f4cae053e139c8f6978d2fcc10183fea915afd988710b813b0c',
+  arms: [
+    { ...R42_PRODUCTION.arms[0], versionId: 'agtvrsn_0601mayq0ytcf978rbxn3nd3t45h' },
+    { ...R42_PRODUCTION.arms[1], versionId: 'agtvrsn_3501mayq1db6e46a2tpkswnyxdqd' },
+  ],
+};
+
 export const canonical = value => Array.isArray(value) ? value.map(canonical)
   : value && typeof value === 'object'
     ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
@@ -387,7 +404,7 @@ export function validateComparison(agents, allocation, expected = R28_COMPARISON
   return validatePinnedAllocation(agents, allocation, expected, [50, 50]);
 }
 
-export function validateV4Production(agents, allocation, expected = R42_PRODUCTION) {
+export function validateV4Production(agents, allocation, expected = R43_PRODUCTION) {
   return { ...validatePinnedAllocation(agents, allocation, expected, [0, 100]), mode: 'v4_production',
     productionStartedAt: '2026-11-25T17:40:58.963Z', comparisonEndedAt: '2026-11-25T17:40:58.101Z' };
 }
@@ -576,9 +593,9 @@ function validatePinnedAllocation(agents, allocation, expected, percentages) {
     'Complete provider branch allocation required');
   const active = results.filter(branch => !branch.is_archived && branch.current_live_percentage > 0);
   assert.equal(active.length, percentages.filter(value => value > 0).length, 'Unexpected live branch allocation');
-  const usesMailboxReadbackDefaults = [R35_PRODUCTION.cohort, R36_PRODUCTION.cohort, R37_PRODUCTION.cohort, R38_PRODUCTION.cohort, R39_PRODUCTION.cohort, R40_PRODUCTION.cohort, R41_PRODUCTION.cohort, R42_PRODUCTION.cohort].includes(expected.cohort) &&
+  const usesMailboxReadbackDefaults = [R35_PRODUCTION.cohort, R36_PRODUCTION.cohort, R37_PRODUCTION.cohort, R38_PRODUCTION.cohort, R39_PRODUCTION.cohort, R40_PRODUCTION.cohort, R41_PRODUCTION.cohort, R42_PRODUCTION.cohort, R43_PRODUCTION.cohort].includes(expected.cohort) &&
     percentages[0] === 0 && percentages[1] === 100;
-  const usesR37AndLaterReadback = [R37_PRODUCTION, R38_PRODUCTION, R39_PRODUCTION, R40_PRODUCTION, R41_PRODUCTION, R42_PRODUCTION]
+  const usesR37AndLaterReadback = [R37_PRODUCTION, R38_PRODUCTION, R39_PRODUCTION, R40_PRODUCTION, R41_PRODUCTION, R42_PRODUCTION, R43_PRODUCTION]
     .some(pin => pin.cohort === expected.cohort);
   const bodies = [];
   const arms = agents.map((agent, index) => {
@@ -633,7 +650,7 @@ export async function verifyLiveComparison({ apiKey, expected = R28_COMPARISON }
   return verifyLivePinnedAllocation({ apiKey, expected }, validateComparison, fetcher);
 }
 
-export async function verifyLiveV4Production({ apiKey, expected = R42_PRODUCTION }, fetcher = fetch) {
+export async function verifyLiveV4Production({ apiKey, expected = R43_PRODUCTION }, fetcher = fetch) {
   return verifyLivePinnedAllocation({ apiKey, expected }, validateV4Production, fetcher);
 }
 

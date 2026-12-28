@@ -10,9 +10,9 @@ export const ELEVENLABS_V4_PRODUCTION = Object.freeze({
   mode: "v4_production",
   startedAt: "2026-11-25T17:40:58.963Z",
   branchId: ELEVENLABS_TTS_TEST_BRANCH_ID,
-  versionId: "agtvrsn_6001madec80zenssjw88bjyqpnp3",
-  releaseId: "maya_v4_production_20261221_r42",
-  releaseStartedAt: "2026-12-21T23:18:22.684Z",
+  versionId: "agtvrsn_3501mayq1db6e46a2tpkswnyxdqd",
+  releaseId: "maya_v4_production_20261228_r43",
+  releaseStartedAt: "2026-12-28T16:16:50.000Z",
   ttsModel: ELEVENLABS_TTS_TEST_MODEL,
   trafficPercent: 100,
   selectionReason: "Owner-selected production model; not a statistically established A/B winner",
@@ -46,7 +46,9 @@ export const ELEVENLABS_V4_PRODUCTION_RELEASES = Object.freeze([
   { releaseId: "maya_v4_production_20261218_r40", releaseStartedAt: "2026-12-18T20:01:44.876Z",
     releaseEndedAt: "2026-12-19T02:22:42.099Z", versionId: "agtvrsn_3801ma5by0zdf7bbqbt1bz1bevzm" },
   { releaseId: "maya_v4_production_20261218_r41", releaseStartedAt: "2026-12-19T02:22:42.099Z",
-    releaseEndedAt: ELEVENLABS_V4_PRODUCTION.releaseStartedAt, versionId: "agtvrsn_4601ma61qjmgeeyaec868k7f08qw" },
+    releaseEndedAt: "2026-12-21T23:18:22.684Z", versionId: "agtvrsn_4601ma61qjmgeeyaec868k7f08qw" },
+  { releaseId: "maya_v4_production_20261221_r42", releaseStartedAt: "2026-12-21T23:18:22.684Z",
+    releaseEndedAt: ELEVENLABS_V4_PRODUCTION.releaseStartedAt, versionId: "agtvrsn_6001madec80zenssjw88bjyqpnp3" },
   { releaseId: ELEVENLABS_V4_PRODUCTION.releaseId, releaseStartedAt: ELEVENLABS_V4_PRODUCTION.releaseStartedAt,
     releaseEndedAt: null, versionId: ELEVENLABS_V4_PRODUCTION.versionId },
 ]);
@@ -87,7 +89,8 @@ export function v4ProductionReceiptRelease(input: FinalReceiptInput) {
     input.branchId !== ELEVENLABS_V4_PRODUCTION.branchId) return null;
   const start = input.startTimeUnixSecs;
   return ELEVENLABS_V4_PRODUCTION_RELEASES.find(release => input.versionId === release.versionId &&
-    start >= Math.ceil(Date.parse(release.releaseStartedAt) / 1000) &&
+    // Provider times are second-precision. Exclude the transition second on both sides.
+    start > Math.floor(Date.parse(release.releaseStartedAt) / 1000) &&
     (release.releaseEndedAt === null || start < Math.floor(Date.parse(release.releaseEndedAt) / 1000))) ?? null;
 }
 
