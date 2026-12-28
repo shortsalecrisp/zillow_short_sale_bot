@@ -36,7 +36,9 @@ type MutableProviderCircuitState = ProviderCircuitStatus & {
 // A release can carry an already-open circuit across process replacement.
 // Store only the operational hold, never phone, lead or conversation evidence.
 export function initialProviderCircuitState(bootHold: string | undefined): MutableProviderCircuitState {
-  if (bootHold === undefined) {
+  // Render merge updates can explicitly release a restored incident without
+  // replacing other environment keys. Invalid or empty holds still fail closed.
+  if (bootHold === undefined || bootHold === "released") {
     return {
       open: false, signature: D17_SIGNATURE, consecutiveFailures: 0,
       threshold: D17_TRIP_THRESHOLD, windowMinutes: D17_WINDOW_MS / 60_000, evidence: [],

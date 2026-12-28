@@ -16,6 +16,8 @@ test("an existing open provider hold and already-sent alert survive a deploy", (
   const hold = { signature: "elevenlabs_llm_failure", consecutiveFailures: 3,
     openedAt: "2026-12-22T21:01:00Z", alertSentAt: "2026-12-22T21:02:00Z" };
   assert.equal(initialProviderCircuitState(undefined).open, false);
+  assert.deepEqual(initialProviderCircuitState("released"), initialProviderCircuitState(undefined));
+  assert.throws(() => initialProviderCircuitState("release"));
   assert.deepEqual(initialProviderCircuitState(JSON.stringify(hold)), {
     ...hold, open: true, threshold: 1, windowMinutes: 0, evidence: [],
   });

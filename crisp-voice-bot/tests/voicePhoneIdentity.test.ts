@@ -57,7 +57,7 @@ test("legacy terminal transport resolutions bind the old phone even after sent s
     unknownAttempts: 0, historicalPhones: ["+12025550199"], reviewReason: "attempt_phone_changed" });
   assert.equal(getVoiceBotCallCandidateFromRowValues(7000, r, new Date("2026-10-27T19:05Z")), undefined);
   assert.equal(getVoiceOverdueFallbackPlan(7000, r, new Date("2026-10-30T19:05Z")), undefined);
-  assert.equal(isVoiceBotPhoneBlocked({ rowNumber: 7001, phone: "+12025550199" } as never,
+  assert.equal(isVoiceBotPhoneBlocked({ rowNumber: 7001, phone: "+12025550199", callWindow: "reach_afternoon_v1" } as never,
     [{ rowNumber: 7000, values: r }], new Date()), true);
   const samePhone = [...r]; samePhone[2] = "+12025550199";
   assert.equal(getVoicePhoneAttemptIdentity(samePhone).reviewReason, undefined);
@@ -100,10 +100,10 @@ test("a phone correction preserves the old phone's duplicate guard across other 
   const { isVoiceBotPhoneBlocked } = await import("../src/lib/voiceQueue");
   const corrected = row(); corrected[41] = metrics("+12025550199");
   const other = row(); other[2] = "+12025550199"; other[32] = ""; other[33] = "";
-  assert.equal(isVoiceBotPhoneBlocked({ rowNumber: 7001, phone: "+12025550199" } as never,
+  assert.equal(isVoiceBotPhoneBlocked({ rowNumber: 7001, phone: "+12025550199", callWindow: "reach_afternoon_v1" } as never,
     [{ rowNumber: 7000, values: corrected }, { rowNumber: 7001, values: other }], new Date()), true);
   corrected[41] = JSON.stringify({ transcript: "The owner mentioned +12025550199, not a placed call." });
-  assert.equal(isVoiceBotPhoneBlocked({ rowNumber: 7001, phone: "+12025550199" } as never,
+  assert.equal(isVoiceBotPhoneBlocked({ rowNumber: 7001, phone: "+12025550199", callWindow: "reach_afternoon_v1" } as never,
     [{ rowNumber: 7000, values: corrected }, { rowNumber: 7001, values: other }], new Date()), false);
 });
 

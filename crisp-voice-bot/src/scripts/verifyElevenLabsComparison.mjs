@@ -244,6 +244,32 @@ export const R44_PRODUCTION = {
   ],
 };
 
+// R45 raises the shared generation limit from 80 to 512 including reasoning tokens.
+export const R45_PRODUCTION = {
+  ...R44_PRODUCTION,
+  cohort: 'maya_v4_production_20261228_r45',
+  startedAt: '2026-12-28T17:32:54.000Z',
+  sharedHash: '852835e7ac7a3b0edde3329210f3ee512f2ca7a35ff506eccc13931e398c557f',
+  workflowHash: '98ee5e50abc1c37f6cc966eb4a56ab4717a7575169eba7c74b9ab5ef38428b0e',
+  arms: [
+    { ...R44_PRODUCTION.arms[0], versionId: 'agtvrsn_4901mayvcmsnf51se830kxmx7wbk' },
+    { ...R44_PRODUCTION.arms[1], versionId: 'agtvrsn_4701mayvcpjafzrsaj1nv1wcpk8x' },
+  ],
+};
+
+// R46 reinforces wrong-agent, fee and representation replies in recovery and main.
+export const R46_PRODUCTION = {
+  ...R45_PRODUCTION,
+  cohort: 'maya_v4_production_20261228_r46',
+  startedAt: '2026-12-28T17:34:56.000Z',
+  sharedHash: '088f9c0c2a9ecb7eb50c68dac68607ff9298f1e45284121bd31ce9fb8631cfb6',
+  workflowHash: 'f643bacac3af8139e4d8fbab0ffc4ad4d481764aed002686b021b03d3d662a9e',
+  arms: [
+    { ...R45_PRODUCTION.arms[0], versionId: 'agtvrsn_4401mayvgc6meap84vbqsctm7gka' },
+    { ...R45_PRODUCTION.arms[1], versionId: 'agtvrsn_0601mayvgdt9ekps7bzjwqy0e2h8' },
+  ],
+};
+
 export const canonical = value => Array.isArray(value) ? value.map(canonical)
   : value && typeof value === 'object'
     ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
@@ -416,7 +442,7 @@ export function validateComparison(agents, allocation, expected = R28_COMPARISON
   return validatePinnedAllocation(agents, allocation, expected, [50, 50]);
 }
 
-export function validateV4Production(agents, allocation, expected = R44_PRODUCTION) {
+export function validateV4Production(agents, allocation, expected = R46_PRODUCTION) {
   return { ...validatePinnedAllocation(agents, allocation, expected, [0, 100]), mode: 'v4_production',
     productionStartedAt: '2026-11-25T17:40:58.963Z', comparisonEndedAt: '2026-11-25T17:40:58.101Z' };
 }
@@ -605,9 +631,9 @@ function validatePinnedAllocation(agents, allocation, expected, percentages) {
     'Complete provider branch allocation required');
   const active = results.filter(branch => !branch.is_archived && branch.current_live_percentage > 0);
   assert.equal(active.length, percentages.filter(value => value > 0).length, 'Unexpected live branch allocation');
-  const usesMailboxReadbackDefaults = [R35_PRODUCTION.cohort, R36_PRODUCTION.cohort, R37_PRODUCTION.cohort, R38_PRODUCTION.cohort, R39_PRODUCTION.cohort, R40_PRODUCTION.cohort, R41_PRODUCTION.cohort, R42_PRODUCTION.cohort, R43_PRODUCTION.cohort, R44_PRODUCTION.cohort].includes(expected.cohort) &&
+  const usesMailboxReadbackDefaults = [R35_PRODUCTION.cohort, R36_PRODUCTION.cohort, R37_PRODUCTION.cohort, R38_PRODUCTION.cohort, R39_PRODUCTION.cohort, R40_PRODUCTION.cohort, R41_PRODUCTION.cohort, R42_PRODUCTION.cohort, R43_PRODUCTION.cohort, R44_PRODUCTION.cohort, R45_PRODUCTION.cohort, R46_PRODUCTION.cohort].includes(expected.cohort) &&
     percentages[0] === 0 && percentages[1] === 100;
-  const usesR37AndLaterReadback = [R37_PRODUCTION, R38_PRODUCTION, R39_PRODUCTION, R40_PRODUCTION, R41_PRODUCTION, R42_PRODUCTION, R43_PRODUCTION, R44_PRODUCTION]
+  const usesR37AndLaterReadback = [R37_PRODUCTION, R38_PRODUCTION, R39_PRODUCTION, R40_PRODUCTION, R41_PRODUCTION, R42_PRODUCTION, R43_PRODUCTION, R44_PRODUCTION, R45_PRODUCTION, R46_PRODUCTION]
     .some(pin => pin.cohort === expected.cohort);
   const bodies = [];
   const arms = agents.map((agent, index) => {
@@ -662,7 +688,7 @@ export async function verifyLiveComparison({ apiKey, expected = R28_COMPARISON }
   return verifyLivePinnedAllocation({ apiKey, expected }, validateComparison, fetcher);
 }
 
-export async function verifyLiveV4Production({ apiKey, expected = R44_PRODUCTION }, fetcher = fetch) {
+export async function verifyLiveV4Production({ apiKey, expected = R46_PRODUCTION }, fetcher = fetch) {
   return verifyLivePinnedAllocation({ apiKey, expected }, validateV4Production, fetcher);
 }
 

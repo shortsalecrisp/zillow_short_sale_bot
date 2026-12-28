@@ -255,14 +255,14 @@ test("r39 admits only the verified outreach revision and preserves r38 receipts"
   assert.equal(at(old.versionId, second+1), null);
 });
 
-test("R44 attribution preserves R40 through R43 and excludes transition seconds", () => {
-  const [r40, r41, r42, r43, r44] = ELEVENLABS_V4_PRODUCTION_RELEASES.slice(-5);
+test("R46 attribution preserves R40 through R45 and excludes transition seconds", () => {
+  const [r40, r41, r42, r43, r44, r45, r46] = ELEVENLABS_V4_PRODUCTION_RELEASES.slice(-7);
   const receipt = { finalReceiptMatched: true, testMode: false, durationSecs: 20, branchId: ELEVENLABS_V4_PRODUCTION.branchId };
   const at = (versionId: string, startTimeUnixSecs: number) => v4ProductionReceiptRelease({ ...receipt, versionId, startTimeUnixSecs });
   assert.match(r40.releaseId, /_r40$/);
   assert.match(r41.releaseId, /_r41$/);
   assert.match(r42.releaseId, /_r42$/);
-  for (const [prior, next] of [[r40, r41], [r41, r42], [r42, r43], [r43, r44]]) {
+  for (const [prior, next] of [[r40, r41], [r41, r42], [r42, r43], [r43, r44], [r44, r45], [r45, r46]]) {
     const second = Math.floor(Date.parse(next.releaseStartedAt) / 1000);
     assert.equal(prior.releaseEndedAt, next.releaseStartedAt);
     assert.equal(at(prior.versionId, second - 1)?.releaseId, prior.releaseId);
