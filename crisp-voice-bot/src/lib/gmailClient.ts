@@ -1,4 +1,4 @@
-import { google, gmail_v1 } from "googleapis";
+import { gmail, type gmail_v1 } from "googleapis/build/src/apis/gmail";
 import { OAuth2Client } from "google-auth-library";
 import { config } from "./config";
 import { logger } from "./logger";
@@ -46,6 +46,6 @@ export function getGmailClient(): gmail_v1.Gmail {
     sourceAccount: config.gmailImporters.sourceAccount,
   });
 
-  gmailClient = google.gmail({ version: "v1", auth });
+  gmailClient = gmail({ version: "v1", auth });
   return gmailClient;
 }

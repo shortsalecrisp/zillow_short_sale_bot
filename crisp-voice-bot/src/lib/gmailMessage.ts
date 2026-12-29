@@ -1,4 +1,4 @@
-import { gmail_v1 } from "googleapis";
+import type { gmail_v1 } from "googleapis";
 
 export type GmailMessage = gmail_v1.Schema$Message;
 export type GmailMessageSummary = gmail_v1.Schema$Message;

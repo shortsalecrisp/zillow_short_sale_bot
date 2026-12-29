@@ -1,7 +1,7 @@
 import { authenticate } from "@google-cloud/local-auth";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { google } from "googleapis";
+import { auth } from "googleapis/build/src/apis/sheets";
 import type { AuthClient, OAuth2Client } from "google-auth-library";
 import { logger } from "./logger";
 
@@ -88,7 +88,7 @@ async function loadSavedCredentials(): Promise<OAuth2Client | undefined> {
   }
 
   const token = JSON.parse(await fs.readFile(TOKEN_PATH, "utf8")) as SavedToken;
-  return google.auth.fromJSON(token) as OAuth2Client;
+  return auth.fromJSON(token) as OAuth2Client;
 }
 
 async function saveCredentials(client: OAuth2Client): Promise<void> {
@@ -119,7 +119,7 @@ export async function getGoogleAuthClient(): Promise<AuthClient> {
   const serviceAccountCredentials = loadServiceAccountCredentialsFromEnv();
 
   if (serviceAccountCredentials) {
-    const client = google.auth.fromJSON(serviceAccountCredentials) as AuthClient & {
+    const client = auth.fromJSON(serviceAccountCredentials) as AuthClient & {
       scopes?: string | string[];
       createScoped?: (scopes: string[]) => AuthClient;
     };

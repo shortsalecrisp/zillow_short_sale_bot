@@ -1,4 +1,4 @@
-import { gmail_v1 } from "googleapis";
+import type { gmail_v1 } from "googleapis";
 import { config } from "./config";
 import { getGmailClient, hasGmailOAuthCredentials } from "./gmailClient";
 import { gmailHeader, gmailPlainText, type GmailMessage } from "./gmailMessage";
