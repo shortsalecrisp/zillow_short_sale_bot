@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Readable } from "node:stream";
 import { getVoiceBotFirstAttemptWindowName } from "../src/lib/voiceSheet";
 import { formatVoiceAttemptIdentity } from "../src/lib/voicePhoneIdentity";
 import {
@@ -15,6 +16,30 @@ process.env.TELNYX_CONNECTION_ID = "test";
 process.env.TELNYX_OUTBOUND_VOICE_PROFILE_ID = "test";
 process.env.TEST_DESTINATION_NUMBER = "+12175550101";
 process.env.GOOGLE_SHEETS_TAB_NAME = "Sheet1";
+
+test("bounded-memory workbook reads preserve row positions and reject incomplete snapshots", async () => {
+  const { getVoiceBotRows } = await import("../src/lib/voiceQueue");
+  const range = "Sheet1!A2:AP10790";
+  const note = "Maya’s note — \"ready\"\n" + "é".repeat(39_000);
+  const values = [["first", 46385.5, false, note], [], ["third"]];
+  const client = (body: string) => ({ spreadsheets: { values: {
+    get: async (params: { valueRenderOption: string }, options: { responseType: string }) => {
+      assert.equal(params.valueRenderOption, "UNFORMATTED_VALUE");
+      assert.equal(options.responseType, "stream");
+      const bytes = Buffer.from(body);
+      function* chunks() {
+        for (let i = 0; i < bytes.length; i += 63) yield bytes.subarray(i, i + 63);
+      }
+      return { data: Readable.from(chunks()) };
+    },
+  } } }) as never;
+
+  const payload = JSON.stringify({ range, majorDimension: "ROWS", values });
+  assert.deepEqual(await getVoiceBotRows(client(payload)), values.map((row, i) => ({ rowNumber: i + 2, values: row })));
+  assert.deepEqual(await getVoiceBotRows(client(JSON.stringify({ range, majorDimension: "ROWS" }))), []);
+  await assert.rejects(getVoiceBotRows(client(payload.slice(0, -1))));
+  await assert.rejects(getVoiceBotRows(client(JSON.stringify({ range, values: [null] }))), /Invalid voice workbook response/);
+});
 
 let nextFixturePhone = 21_755_50200;
 

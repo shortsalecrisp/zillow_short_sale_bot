@@ -2,6 +2,7 @@ import { createVoiceStartClaimStore } from "./voiceStartClaim";
 import { getAutomaticVoiceRetryTrial, getVoiceRetryTrial, type VoiceRetryTrial } from "./voiceRetryTrial";
 import { readWithSheetsQuota } from "./sheetsReadQuota";
 import axios, { AxiosError } from "axios";
+import { JSONParser } from "@streamparser/json";
 import type { sheets_v4 } from "googleapis";
 import { config } from "./config";
 import listingTimeZones from "../config/us-city-timezones.json";
@@ -379,13 +380,27 @@ export async function getVoiceBotRows(sheets: sheets_v4.Sheets): Promise<Array<{
     spreadsheetId: config.googleSheets.sheetId,
     range: `'${config.googleSheets.tabName.replace(/'/g, "''")}'!A2:AP`,
     valueRenderOption: "UNFORMATTED_VALUE",
-  }));
-  const values = response.data.values ?? [];
+  }, { responseType: "stream" }));
 
-  return values.map((row, index) => ({
-    rowNumber: index + 2,
-    values: row,
-  }));
+  // Large voice-note cells make buffering both the response bytes and parsed rows expensive.
+  const parser = new JSONParser({ paths: ["$"], stringBufferSize: 64 * 1024 });
+  let rows: unknown[][] | undefined;
+  parser.onValue = ({ value }) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new Error("Invalid voice workbook response");
+    }
+    const data = value as sheets_v4.Schema$ValueRange;
+    if (!data.range || (data.values !== undefined &&
+        (!Array.isArray(data.values) || !data.values.every(Array.isArray)))) {
+      throw new Error("Invalid voice workbook response");
+    }
+    rows = data.values ?? [];
+  };
+  for await (const chunk of response.data) parser.write(chunk);
+  if (!parser.isEnded) parser.end();
+  if (!rows) throw new Error("Incomplete voice workbook response");
+
+  return rows.map((values, index) => ({ rowNumber: index + 2, values }));
 }
 
 export async function readFinalReceiptCircuit() {
