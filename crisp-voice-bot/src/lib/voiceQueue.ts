@@ -811,6 +811,7 @@ export async function reconcileOverdueVoiceMailshakeFallback(
   const inbound = await readWithSheetsQuota(() => sheets.spreadsheets.values.get({
     spreadsheetId: config.googleSheets.sheetId, range: "'sms_inbound_queue'!A2:H",
   }));
+  const claimStore = createVoiceStartClaimStore(sheets.spreadsheets, config.googleSheets.sheetId);
   let released = 0;
   for (const oldPlan of plans) {
     if (released >= 20) break;
@@ -824,36 +825,64 @@ export async function reconcileOverdueVoiceMailshakeFallback(
       normalizePhoneToE164(row.values[VOICE_BOT_COL_PHONE - 1]) === plan.phone);
     if (duplicate || evaluateInboundQuietGate(plan.phone, (inbound.data.values ?? []).slice(-500), checkNow).blocked ||
         hasAcceptedVoiceFallbackEvidence(plan, proof)) continue;
-    const notes = appendVoiceNotesValue(values[VOICE_BOT_COL_VOICE_NOTES - 1],
-      `${VOICE_OVERDUE_FALLBACK_MARKER} ${JSON.stringify({
-        rowNumber: plan.rowNumber, phone: plan.phone, callAttemptNumber: plan.callAttemptNumber,
-        scheduledFor: plan.scheduledFor.toISOString(), deadline: plan.deadline.toISOString(),
-        agentTimeZone: plan.agentTimeZone, releasedAt: checkNow.toISOString(),
-        providerEvidenceSince: proof.since.toISOString(), providerEvidenceVerifiedAt: proof.verifiedAt.toISOString(),
-      })}\nScheduled voice attempt was not placed within two listing-local business days after its window; released to Mailshake with K=N. No call outcome or sent timestamp was fabricated.`);
-    await writeCells(sheets, plan.rowNumber, [
-      { columnNumber: VOICE_BOT_COL_LEAD_STATUS_CODE, value: "N" },
-      { columnNumber: VOICE_BOT_COL_CALL_ELIGIBLE, value: "" },
-      { columnNumber: VOICE_BOT_COL_CALL_TIME_BUCKET, value: "" },
-      { columnNumber: VOICE_BOT_COL_CALL_SCHEDULED_FOR, value: "" },
-      { columnNumber: VOICE_BOT_COL_VOICE_NOTES, value: notes },
-    ]);
-    const after = await getVoiceBotRowByNumber(sheets, plan.rowNumber);
-    if (normalizePhoneToE164(after[2]) !== plan.phone || normalizeString(after[10]) !== "N" ||
-        [29, 30, 31].some((index) => normalizeString(after[index])) ||
-        !normalizeString(after[41]).includes(VOICE_OVERDUE_FALLBACK_MARKER) ||
-        [32, 33, 39, 40].some((index) => normalizeString(after[index]) !== normalizeString(values[index]))) {
-      throw new Error(`Overdue voice fallback readback mismatch for row ${plan.rowNumber}`);
+    // A missing provider receipt cannot resolve a shared start claim. Hold the
+    // same row and phone keys until the fallback write is independently read back.
+    const lock = await claimStore.acquire({
+      phone: plan.phone, rowNumber: plan.rowNumber, attempt: plan.callAttemptNumber,
+    }, checkNow);
+    if (lock.status !== "won") {
+      logger.info("Overdue voice fallback blocked by shared start claim", {
+        rowNumber: plan.rowNumber, callAttemptNumber: plan.callAttemptNumber, status: lock.status,
+      });
+      continue;
     }
-    const localRow = rows.find((row) => row.rowNumber === plan.rowNumber);
-    if (localRow) localRow.values = after;
-    noteVoiceFallbackRelease();
-    released += 1;
-    logger.info("Overdue voice attempt released to Mailshake", {
-      rowNumber: plan.rowNumber, callAttemptNumber: plan.callAttemptNumber,
-      scheduledFor: plan.scheduledFor.toISOString(), deadline: plan.deadline.toISOString(),
-      agentTimeZone: plan.agentTimeZone,
-    });
+    try {
+      const lockedValues = await getVoiceBotRowByNumber(sheets, plan.rowNumber);
+      const lockedAt = clock();
+      const lockedPlan = getVoiceOverdueFallbackPlan(plan.rowNumber, lockedValues, lockedAt);
+      if (!lockedPlan || lockedPlan.phone !== plan.phone || lockedPlan.callAttemptNumber !== plan.callAttemptNumber ||
+          lockedPlan.scheduledFor.getTime() !== plan.scheduledFor.getTime() ||
+          lockedAt.getTime() - proof.verifiedAt.getTime() > 30_000 ||
+          hasAcceptedVoiceFallbackEvidence(lockedPlan, proof)) continue;
+      const notes = appendVoiceNotesValue(lockedValues[VOICE_BOT_COL_VOICE_NOTES - 1],
+        `${VOICE_OVERDUE_FALLBACK_MARKER} ${JSON.stringify({
+          rowNumber: plan.rowNumber, phone: plan.phone, callAttemptNumber: plan.callAttemptNumber,
+          scheduledFor: plan.scheduledFor.toISOString(), deadline: plan.deadline.toISOString(),
+          agentTimeZone: plan.agentTimeZone, releasedAt: lockedAt.toISOString(),
+          providerEvidenceSince: proof.since.toISOString(), providerEvidenceVerifiedAt: proof.verifiedAt.toISOString(),
+        })}\nScheduled voice attempt was not placed within two listing-local business days after its window; released to Mailshake with K=N. No call outcome or sent timestamp was fabricated.`);
+      await writeCells(sheets, plan.rowNumber, [
+        { columnNumber: VOICE_BOT_COL_LEAD_STATUS_CODE, value: "N" },
+        { columnNumber: VOICE_BOT_COL_CALL_ELIGIBLE, value: "" },
+        { columnNumber: VOICE_BOT_COL_CALL_TIME_BUCKET, value: "" },
+        { columnNumber: VOICE_BOT_COL_CALL_SCHEDULED_FOR, value: "" },
+        { columnNumber: VOICE_BOT_COL_VOICE_NOTES, value: notes },
+      ]);
+      const after = await getVoiceBotRowByNumber(sheets, plan.rowNumber);
+      if (normalizePhoneToE164(after[2]) !== plan.phone || normalizeString(after[10]) !== "N" ||
+          [29, 30, 31].some((index) => normalizeString(after[index])) ||
+          !normalizeString(after[41]).includes(VOICE_OVERDUE_FALLBACK_MARKER) ||
+          [32, 33, 39, 40].some((index) => normalizeString(after[index]) !== normalizeString(lockedValues[index]))) {
+        throw new Error(`Overdue voice fallback readback mismatch for row ${plan.rowNumber}`);
+      }
+      const localRow = rows.find((row) => row.rowNumber === plan.rowNumber);
+      if (localRow) localRow.values = after;
+      noteVoiceFallbackRelease();
+      released += 1;
+      logger.info("Overdue voice attempt released to Mailshake", {
+        rowNumber: plan.rowNumber, callAttemptNumber: plan.callAttemptNumber,
+        scheduledFor: plan.scheduledFor.toISOString(), deadline: plan.deadline.toISOString(),
+        agentTimeZone: plan.agentTimeZone,
+      });
+    } finally {
+      try {
+        if (!await claimStore.release(lock.claim)) throw new Error("Shared claim cleanup unconfirmed");
+      } catch {
+        logger.error("Overdue voice fallback could not release its shared claim", {
+          rowNumber: plan.rowNumber, callAttemptNumber: plan.callAttemptNumber, callStartRequestId: lock.requestId,
+        });
+      }
+    }
   }
   return released;
 }

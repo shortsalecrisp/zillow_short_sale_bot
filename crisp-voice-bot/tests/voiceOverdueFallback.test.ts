@@ -204,9 +204,28 @@ test("fallback writes only K, cold schedule cells and audit notes, then verifies
   const now = new Date("2026-10-19T17:00:00Z");
   let current = row(), writes = 0;
   const original = structuredClone(current);
-  const sheets = { spreadsheets: { values: {
+  const shared = new Map<number, sheets_v4.Schema$DeveloperMetadata>();
+  const sheets = { spreadsheets: {
+    batchUpdate: async ({ requestBody }: { requestBody: sheets_v4.Schema$BatchUpdateSpreadsheetRequest }) => ({
+      data: { replies: requestBody.requests!.map(request => {
+        if (request.createDeveloperMetadata) {
+          const lock = request.createDeveloperMetadata.developerMetadata!;
+          assert.ok(!shared.has(lock.metadataId!));
+          shared.set(lock.metadataId!, lock);
+          return { createDeveloperMetadata: { developerMetadata: lock } };
+        }
+        const lookup = request.deleteDeveloperMetadata!.dataFilter!.developerMetadataLookup!;
+        const lock = shared.get(lookup.metadataId!);
+        assert.equal(lock?.metadataValue, lookup.metadataValue);
+        assert.equal(lock?.metadataKey, lookup.metadataKey);
+        shared.delete(lookup.metadataId!);
+        return { deleteDeveloperMetadata: { deletedDeveloperMetadata: [lock] } };
+      }) },
+    }),
+    values: {
     get: async ({ range }: { range: string }) => ({ data: { values: range.includes("sms_inbound_queue") ? [] : [structuredClone(current)] } }),
     batchUpdate: async ({ requestBody }: { requestBody: { data: Array<{ range: string; values: string[][] }> } }) => {
+      assert.equal(shared.size, 2);
       writes++;
       for (const item of requestBody.data) {
         const letters = item.range.match(/!([A-Z]+)/)![1];
@@ -228,6 +247,7 @@ test("fallback writes only K, cold schedule cells and audit notes, then verifies
   for (let i = 0; i < 42; i++) if (![10, 29, 30, 31, 41].includes(i)) assert.equal(current[i], original[i]);
   assert.equal(await reconcileOverdueVoiceMailshakeFallback(sheets, rows, now, dependencies), 0);
   assert.equal(writes, 1);
+  assert.equal(shared.size, 0);
 });
 
 test("fresh owner state, duplicate phones, inbound replies and accepted provider starts veto release", async () => {
@@ -251,5 +271,41 @@ test("fresh owner state, duplicate phones, inbound replies and accepted provider
         calls: reason === "provider" ? [lib.parseVoiceProviderEvidence(detail("veto_accepted"))!] : [] }),
     });
     assert.equal(released, 0, reason);
+  }
+});
+
+test("sheet claim blocks fallback when provider history has no accepted call", async () => {
+  const { reconcileOverdueVoiceMailshakeFallback } = await import("../src/lib/voiceQueue");
+  const now = new Date("2026-10-19T17:00:00Z");
+  for (const blockedKey of ["crisp_voice_start_v1", "crisp_voice_start_row_v1", "unavailable"]) {
+    const current = row();
+    let conflicts = new Map<number, sheets_v4.Schema$DeveloperMetadata>();
+    const sheets = { spreadsheets: {
+      batchUpdate: async ({ requestBody }: { requestBody: sheets_v4.Schema$BatchUpdateSpreadsheetRequest }) => {
+        conflicts = new Map(requestBody.requests!.map(request => {
+          const lock = request.createDeveloperMetadata!.developerMetadata!;
+          return [lock.metadataId!, lock];
+        }));
+        throw { response: { status: blockedKey === "unavailable" ? 503 : 400 } };
+      },
+      developerMetadata: { get: async ({ metadataId }: { metadataId: number }) => {
+        const lock = conflicts.get(metadataId);
+        if (lock?.metadataKey !== blockedKey) throw { response: { status: 404 } };
+        return { data: { ...lock, metadataValue: "other-owner" } };
+      } },
+      values: {
+        get: async ({ range }: { range: string }) => ({
+          data: { values: range.includes("sms_inbound_queue") ? [] : [structuredClone(current)] },
+        }),
+        batchUpdate: async () => { throw new Error("Unresolved shared claim must block fallback"); },
+      },
+    } } as unknown as sheets_v4.Sheets;
+    const released = await reconcileOverdueVoiceMailshakeFallback(sheets, [{ rowNumber: 6000, values: current }], now, {
+      clock: () => now,
+      getEvidence: since => ({ since, verifiedAt: now, calls: [] }),
+    });
+    assert.equal(released, 0, blockedKey);
+    assert.equal(conflicts.size, 2, blockedKey);
+    assert.equal(current[10], "", blockedKey);
   }
 });
