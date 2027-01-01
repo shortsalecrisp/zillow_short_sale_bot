@@ -51,6 +51,8 @@ export type VoiceCallWindow = {
   endMinutes: number;
 };
 
+export const VOICE_BOT_DISPATCH_HEADROOM_MS = 60_000;
+
 const WEEKDAY_CALL_WINDOWS: VoiceCallWindow[] = [
   { name: "reach_morning_v1", startMinutes: 9 * 60 + 15, endMinutes: 9 * 60 + 45 },
   { name: "reach_afternoon_v1", startMinutes: 15 * 60, endMinutes: 15 * 60 + 45 },
@@ -469,6 +471,15 @@ export function getNextVoiceBotFollowupAttemptWindowStart(firstAttemptSentAt: Da
   }
 
   return buildVoiceBotDateInTimeZone(nextCallDateKey, nextCallWindow.startMinutes, timeZone);
+}
+
+export function getOrdinaryVoiceRetryWindowStart(originalDueAt: Date, now: Date, timeZone: string): Date {
+  const name = getVoiceBotPreferredCallWindowName(originalDueAt, timeZone);
+  const window = WEEKDAY_CALL_WINDOWS.find(callWindow => callWindow.name === name);
+  if (!window) throw new Error("Valid weekday retry window is required before scheduling");
+  const earliest = new Date(Math.max(originalDueAt.getTime(), now.getTime() + VOICE_BOT_DISPATCH_HEADROOM_MS));
+  const slot = getNextVoiceBotFirstAttemptWindowStart(earliest, timeZone, undefined, name);
+  return buildVoiceBotDateInTimeZone(getVoiceBotLocalDateKey(slot, timeZone), window.startMinutes, timeZone);
 }
 
 export function appendVoiceNotesValue(previous: unknown, next: string): string {

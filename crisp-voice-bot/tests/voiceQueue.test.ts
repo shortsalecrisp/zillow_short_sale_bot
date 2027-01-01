@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Readable } from "node:stream";
+import type { sheets_v4 } from "googleapis";
 import { getVoiceBotFirstAttemptWindowName } from "../src/lib/voiceSheet";
 import { formatVoiceAttemptIdentity } from "../src/lib/voicePhoneIdentity";
 import {
@@ -395,6 +396,104 @@ test("scheduled retry recovery requires a retryable first attempt", async () => 
 
   values[33] = "voicemail_reached";
   assert.equal(getScheduledVoiceNoStartRecoveryPlan(6188, values, now)?.callAttemptNumber, 2);
+});
+
+test("missed ordinary retries display the same listing-local slot dispatch uses", async () => {
+  const q = await import("../src/lib/voiceQueue");
+  const rowNumber = 7000;
+  const values = scheduledRow("2026-12-22T14:10:00Z", {
+    call1SentAt: "2026-12-23T15:20:00Z",
+    call1Result: "voicemail_left",
+    scheduledFor: "2026-12-29T17:42:56.982Z",
+  });
+  values[5] = "Los Angeles";
+  values[6] = "CA";
+  values[29] = "yes";
+  values[30] = "voice_call_2_due";
+  const maintenanceAt = new Date("2026-12-28T17:42:56.982Z");
+  const actualWindow = new Date("2026-12-28T23:00:00Z");
+  const plan = q.getScheduledVoiceNoStartRecoveryPlan(rowNumber, values, maintenanceAt);
+  assert.equal(plan?.ordinaryRetry, true);
+  assert.equal(plan?.marker.candidateDueAt, "2026-12-23T23:00:00.000Z");
+  assert.equal(plan?.replacementAt.toISOString(), actualWindow.toISOString());
+  assert.equal(q.getVoiceBotCallCandidateFromRowValues(rowNumber, values, maintenanceAt), undefined);
+  const candidate = q.getVoiceBotCallCandidateFromRowValues(rowNumber, values, actualWindow);
+  assert.equal(candidate?.dueAt.toISOString(), plan?.replacementAt.toISOString());
+  assert.equal(candidate?.originalRetryDueAt?.toISOString(), plan?.marker.candidateDueAt);
+  values[31] = plan?.replacementAt.toISOString();
+  assert.equal(q.getScheduledVoiceNoStartRecoveryPlan(rowNumber, values, actualWindow), undefined);
+
+  const finalMinute = new Date("2026-12-28T23:44:00Z");
+  const closingPlan = q.getScheduledVoiceNoStartRecoveryPlan(rowNumber, values, finalMinute);
+  assert.equal(closingPlan?.replacementAt.toISOString(), "2026-12-29T23:00:00.000Z");
+  assert.equal(q.getVoiceBotCallCandidateFromRowValues(rowNumber, values, finalMinute), undefined);
+});
+
+test("missed retry maintenance only updates the schedule and note for an unclaimed current row", async () => {
+  const q = await import("../src/lib/voiceQueue");
+  const rowNumber = 7000;
+  const now = new Date("2026-10-16T12:00:00Z");
+  for (const caseName of ["held", "changed", "current"]) {
+    const values = scheduledRow("2026-10-14T14:00:00Z", {
+      call1SentAt: "2026-10-14T19:01:00Z",
+      call1Result: "voicemail_left",
+      scheduledFor: "2026-10-16T19:00:00Z",
+    });
+    values[29] = "yes";
+    values[30] = "voice_call_2_due";
+    const current = [...values];
+    if (caseName === "changed") current[37] = "yes";
+    const claims = new Map<number, sheets_v4.Schema$DeveloperMetadata>();
+    const sheets = { spreadsheets: {
+      batchUpdate: async ({ requestBody }: { requestBody: sheets_v4.Schema$BatchUpdateSpreadsheetRequest }) => ({
+        data: { replies: requestBody.requests!.map(request => {
+          const create = request.createDeveloperMetadata?.developerMetadata;
+          if (create) {
+            if (caseName === "held") throw { response: { status: 409 } };
+            claims.set(create.metadataId!, create);
+            return { createDeveloperMetadata: { developerMetadata: create } };
+          }
+          const lookup = request.deleteDeveloperMetadata!.dataFilter!.developerMetadataLookup!;
+          const record = claims.get(lookup.metadataId!);
+          assert.equal(record?.metadataValue, lookup.metadataValue);
+          claims.delete(lookup.metadataId!);
+          return { deleteDeveloperMetadata: { deletedDeveloperMetadata: [record] } };
+        }) },
+      }),
+      developerMetadata: { get: async ({ metadataId }: { metadataId: number }) => ({
+        data: { metadataId, metadataValue: "existing-claim" },
+      }) },
+      values: {
+        get: async ({ range }: { range: string }) => ({ data: { values: range.includes("sms_inbound_queue") ? [] : [[...current]] } }),
+        batchGet: async ({ ranges }: { ranges: string[] }) => ({ data: { valueRanges: ranges.map(range => {
+          const column = range.match(/!([A-Z]+)7000/)![1];
+          const index = { K: 10, AD: 29, AE: 30, AF: 31 }[column]!;
+          return { values: [[current[index]]] };
+        }) } }),
+        batchUpdate: async ({ requestBody }: { requestBody: sheets_v4.Schema$BatchUpdateValuesRequest }) => {
+          assert.equal(caseName, "current");
+          assert.equal(claims.size, 2);
+          assert.deepEqual(requestBody.data?.map(item => item.range), ["'Sheet1'!AF7000", "'Sheet1'!AP7000"]);
+          current[31] = requestBody.data![0].values![0][0];
+          current[41] = requestBody.data![1].values![0][0];
+          return { data: {} };
+        },
+      },
+    } } as unknown as sheets_v4.Sheets;
+    const rows = [{ rowNumber, values }];
+    assert.equal(await q.reconcileScheduledVoiceNoStarts(sheets, rows, now), caseName === "current" ? 1 : 0);
+    assert.equal(claims.size, 0);
+    if (caseName === "current") {
+      assert.equal(current[31], "2026-10-16T13:15:00.000Z");
+      assert.equal(q.parseVoiceScheduledNoStartMarker(current[41])?.candidateDueAt, "2026-10-15T13:15:00.000Z");
+      assert.equal(await q.reconcileScheduledVoiceNoStarts(sheets, [{ rowNumber, values: current }], now), 0);
+    } else {
+      assert.equal(current[31], values[31]);
+      assert.equal(current[41], values[41]);
+    }
+    assert.deepEqual(current.slice(32, 34), values.slice(32, 34));
+    assert.deepEqual(current.slice(39, 41), values.slice(39, 41));
+  }
 });
 
 test("a stale first-attempt timestamp without a receipt stays held, never authorizing a duplicate", async () => {

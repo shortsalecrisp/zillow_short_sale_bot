@@ -22,7 +22,7 @@ import { logger } from "./logger";
 import { processPostCallOutcomeFromConversationId } from "./elevenLabsPostCall";
 import { updateVoiceLeadRow } from "./updateVoiceLeadRow";
 import { getPendingVoiceOutcomeRecoveries, isMatchingTerminalVoiceReceipt, voiceOutcomeRecoveryBlockReason, voiceReconciliationStateHash, type VoiceOutcomeRecoveryProof } from "./voiceOutcomeRecovery";
-import { nextTransportRecoverySlot, transportFailureKind, VOICE_START_RESOLUTION_MARKER } from "./voiceTransportRecovery";
+import { hasUnresolvedVoiceStart, nextTransportRecoverySlot, transportFailureKind, VOICE_START_RESOLUTION_MARKER } from "./voiceTransportRecovery";
 import { formatVoiceAttemptIdentity, getVoicePhoneAttemptIdentity } from "./voicePhoneIdentity";
 import { finalUnansweredPreservationReason } from "./voiceFinalUnanswered";
 import { currentPhoneVoiceRow } from "./voicePhoneEpisode";
@@ -48,6 +48,7 @@ import {
   formatVoiceBotDateEt,
   getNextVoiceBotFirstAttemptWindowStart,
   getNextVoiceBotFollowupAttemptWindowStart,
+  getOrdinaryVoiceRetryWindowStart,
   getVoiceBotAgentTimeZone,
   getVoiceBotLocalDateKey,
   getVoiceBotTimeZoneResolution,
@@ -86,6 +87,7 @@ import {
   VOICE_BOT_COL_RESPONSE_STATUS,
   VOICE_BOT_COL_STATE,
   VOICE_BOT_COL_VOICE_NOTES,
+  VOICE_BOT_DISPATCH_HEADROOM_MS,
   VOICE_BOT_MAX_ACTIVE_CALLS,
   VOICE_BOT_MAX_CALLS_PER_QUEUE_RUN,
 } from "./voiceSheet";
@@ -103,6 +105,7 @@ export type VoiceQueueCandidate = {
   createdAt?: string;
   existingResponseStatus?: string;
   dueAt: Date;
+  originalRetryDueAt?: Date;
   callWindow: string;
   agentTimeZone: string;
   overdueNoStartRecovery: boolean;
@@ -177,6 +180,7 @@ export type VoiceScheduledNoStartRecoveryPlan = {
   callAttemptNumber: 1 | 2;
   originalScheduledFor: Date;
   replacementAt: Date;
+  ordinaryRetry: boolean;
   agentTimeZone: string;
   marker: VoiceScheduledNoStartMarker;
 };
@@ -223,15 +227,14 @@ export function getScheduledVoiceNoStartRecoveryPlan(
   const callAttemptNumber = bucket === "voice_call_1_due" ? 1 : bucket === "voice_call_2_due" ? 2 : undefined;
   if (!callAttemptNumber) return undefined;
 
-  if (callAttemptNumber === 2) {
-    const firstAttemptSentAt = parseVoiceBotDate(rowValues[VOICE_BOT_COL_CALL_1_SENT - 1]);
-    const firstAttemptResult = normalizeMarker(rowValues[VOICE_BOT_COL_CALL_1_RESULT - 1]);
-    if (!firstAttemptSentAt || firstAttemptResult === "call_start_receipt_missing" ||
-        !isRetryableVoiceBotResult(firstAttemptResult)) return undefined;
-  }
+  const firstAttemptSentAt = parseVoiceBotDate(rowValues[VOICE_BOT_COL_CALL_1_SENT - 1]);
+  const firstAttemptResult = normalizeMarker(rowValues[VOICE_BOT_COL_CALL_1_RESULT - 1]);
+  if (callAttemptNumber === 2 && (!firstAttemptSentAt || firstAttemptResult === "call_start_receipt_missing" ||
+      !isRetryableVoiceBotResult(firstAttemptResult))) return undefined;
+  const ordinaryRetry = callAttemptNumber === 2 && firstAttemptResult !== "call_start_failed";
 
   const scheduledFor = parseVoiceBotDate(rowValues[VOICE_BOT_COL_CALL_SCHEDULED_FOR - 1]);
-  if (!scheduledFor || now.getTime() - scheduledFor.getTime() < SCHEDULED_NO_START_OVERDUE_MS) return undefined;
+  if (!scheduledFor || (!ordinaryRetry && now.getTime() - scheduledFor.getTime() < SCHEDULED_NO_START_OVERDUE_MS)) return undefined;
   if (config.voiceQueue.scheduledNoStartMonitorStartedAt.getTime() - scheduledFor.getTime() >= SCHEDULED_NO_START_OVERDUE_MS) {
     return undefined;
   }
@@ -253,19 +256,30 @@ export function getScheduledVoiceNoStartRecoveryPlan(
   // Never turn a missed experimental afternoon into a fresh morning start.
   // The existing evidence-gated overdue fallback owns that missed slot.
   if (callAttemptNumber === 2 && getAutomaticVoiceRetryTrial(rowValues, agentTimeZone)) return undefined;
-  const replacementAt = getNextVoiceBotFirstAttemptWindowStart(
-    new Date(now.getTime() + 24 * 60 * 60_000),
-    agentTimeZone,
-    normalizedPhone,
-  );
-  const existingMarker = parseVoiceScheduledNoStartMarker(rowValues[VOICE_BOT_COL_VOICE_NOTES - 1]);
-  const marker = existingMarker ?? {
-    rowNumber,
-    callAttemptNumber,
-    detectedAt: now.toISOString(),
-    candidateDueAt: scheduledFor.toISOString(),
-  };
-  return { rowNumber, callAttemptNumber, originalScheduledFor: scheduledFor, replacementAt, agentTimeZone, marker };
+  const notes = rowValues[VOICE_BOT_COL_VOICE_NOTES - 1];
+  let originalDueAt = scheduledFor;
+  let replacementAt: Date;
+  if (ordinaryRetry && firstAttemptSentAt) {
+    const identity = getVoicePhoneAttemptIdentity(rowValues);
+    if (leadStatus || identity.reviewReason || identity.unknownAttempts || hasUnresolvedVoiceStart(normalizeString(notes)) ||
+        voiceListingAddressBlockReason(rowValues[VOICE_BOT_COL_LISTING_ADDRESS - 1]) ||
+        finalUnansweredPreservationReason(rowValues)) return undefined;
+    originalDueAt = getNextVoiceBotFollowupAttemptWindowStart(firstAttemptSentAt, agentTimeZone);
+    if (originalDueAt < config.voiceQueue.minCandidateDueAt ||
+        config.voiceQueue.scheduledNoStartMonitorStartedAt.getTime() - originalDueAt.getTime() >= SCHEDULED_NO_START_OVERDUE_MS ||
+        now.getTime() - originalDueAt.getTime() < SCHEDULED_NO_START_OVERDUE_MS) return undefined;
+    replacementAt = getOrdinaryVoiceRetryWindowStart(originalDueAt, now, agentTimeZone);
+    if (replacementAt.getTime() === scheduledFor.getTime()) return undefined;
+  } else {
+    replacementAt = getNextVoiceBotFirstAttemptWindowStart(
+      new Date(now.getTime() + 24 * 60 * 60_000), agentTimeZone, normalizedPhone,
+    );
+  }
+  const existingMarker = parseVoiceScheduledNoStartMarker(notes);
+  const marker: VoiceScheduledNoStartMarker = existingMarker?.rowNumber === rowNumber && existingMarker.callAttemptNumber === callAttemptNumber
+    ? existingMarker
+    : { rowNumber, callAttemptNumber, detectedAt: now.toISOString(), candidateDueAt: originalDueAt.toISOString() };
+  return { rowNumber, callAttemptNumber, originalScheduledFor: scheduledFor, replacementAt, ordinaryRetry, agentTimeZone, marker };
 }
 
 export type VoiceCallStartUncertainMarker = {
@@ -349,7 +363,7 @@ export async function dispatchVoiceQueueBatch<T>(
 
 export function hasVoiceQueueDispatchHeadroom(candidate: VoiceQueueCandidate, now: Date): boolean {
   return getVoiceBotPreferredCallWindowName(now, candidate.agentTimeZone) === candidate.callWindow &&
-    getVoiceBotPreferredCallWindowName(new Date(now.getTime() + 60_000), candidate.agentTimeZone) === candidate.callWindow;
+    getVoiceBotPreferredCallWindowName(new Date(now.getTime() + VOICE_BOT_DISPATCH_HEADROOM_MS), candidate.agentTimeZone) === candidate.callWindow;
 }
 
 export function countAllocatedVoiceBotSlots(
@@ -639,20 +653,20 @@ export function getVoiceBotCallCandidateFromRowValues(
       getVoiceBotLocalDateKey(now, agentTimeZone) !== getVoiceBotLocalDateKey(nextAttemptAt, agentTimeZone) ||
       normalizeString(rowValues[VOICE_BOT_COL_CALL_2_SENT - 1]) ||
       normalizeString(rowValues[VOICE_BOT_COL_CALL_2_RESULT - 1]))) return undefined;
-  const candidateDueAt = getNextVoiceBotFirstAttemptWindowStart(
+  const originalDueAt = getNextVoiceBotFirstAttemptWindowStart(
     !automaticColdRetry && scheduledFor && scheduledFor > nextAttemptAt ? scheduledFor : nextAttemptAt,
     agentTimeZone, normalizedPhone, getDueAtCallWindowName(nextAttemptAt, agentTimeZone),
   );
-  if (candidateDueAt < config.voiceQueue.minCandidateDueAt) {
-    return undefined;
-  }
+  if (originalDueAt < config.voiceQueue.minCandidateDueAt) return undefined;
+  const ordinaryRetry = automaticColdRetry && !trial;
+  const candidateDueAt = ordinaryRetry ? getOrdinaryVoiceRetryWindowStart(originalDueAt, now, agentTimeZone) : originalDueAt;
 
   const candidateWindow = getDueAtCallWindowName(candidateDueAt, agentTimeZone);
   if (!candidateWindow || currentWindow !== candidateWindow) {
     return undefined;
   }
 
-  if (now < nextAttemptAt) {
+  if (now < nextAttemptAt || (ordinaryRetry && now < candidateDueAt)) {
     return undefined;
   }
 
@@ -665,7 +679,9 @@ export function getVoiceBotCallCandidateFromRowValues(
     agentTimeZone,
     overdueNoStartRecovery,
   );
-  return candidate && trial ? { ...candidate, retryTrial: trial } : candidate;
+  if (candidate && trial) return { ...candidate, retryTrial: trial };
+  if (candidate && ordinaryRetry) return { ...candidate, originalRetryDueAt: originalDueAt };
+  return candidate;
 }
 
 export function getVoiceBotCallCandidatesFromRows(
@@ -699,7 +715,7 @@ export function getVoiceBotCallCandidatesFromRows(
         return attemptOrder;
       }
 
-      const dueOrder = left.dueAt.getTime() - right.dueAt.getTime();
+      const dueOrder = (left.originalRetryDueAt ?? left.dueAt).getTime() - (right.originalRetryDueAt ?? right.dueAt).getTime();
       return dueOrder !== 0 ? dueOrder : left.rowNumber - right.rowNumber;
     })
     .filter((candidate) => {
@@ -960,6 +976,7 @@ export async function reconcileScheduledVoiceNoStarts(
   rows: Array<{ rowNumber: number; values: unknown[] }>,
   now: Date,
 ): Promise<number> {
+  const claimStore = createVoiceStartClaimStore(sheets.spreadsheets, config.googleSheets.sheetId);
   let recovered = 0;
   for (const row of rows) {
     const plan = getScheduledVoiceNoStartRecoveryPlan(row.rowNumber, row.values, now);
@@ -969,17 +986,36 @@ export async function reconcileScheduledVoiceNoStarts(
       row.values[VOICE_BOT_COL_VOICE_NOTES - 1],
       `${markerLine}\nScheduled attempt had no start or provider receipt; safely carried forward from ${plan.originalScheduledFor.toISOString()} to ${plan.replacementAt.toISOString()}.`,
     );
-    await writeCells(
-      sheets,
-      row.rowNumber,
-      buildVoiceSafeReplacementWrites(plan.callAttemptNumber, plan.replacementAt, notes),
-    );
-    await verifyVoiceSafeReplacementReadback(
-      sheets,
-      row.rowNumber,
-      plan.callAttemptNumber,
-      plan.replacementAt,
-    );
+
+    if (plan.ordinaryRetry) {
+      const phone = normalizePhoneToE164(row.values[VOICE_BOT_COL_PHONE - 1]);
+      const lock = await claimStore.acquire({ phone, rowNumber: row.rowNumber, attempt: 2 }, now);
+      if (lock.status !== "won") continue;
+      try {
+        const fresh = await getVoiceBotRowByNumber(sheets, row.rowNumber);
+        if (voiceReconciliationStateHash(fresh) !== voiceReconciliationStateHash(row.values) ||
+            !getScheduledVoiceNoStartRecoveryPlan(row.rowNumber, fresh, now) ||
+            (await getInboundQuietGate(sheets, phone, now)).blocked) continue;
+        await writeCells(sheets, row.rowNumber, [
+          { columnNumber: VOICE_BOT_COL_CALL_SCHEDULED_FOR, value: plan.replacementAt.toISOString() },
+          { columnNumber: VOICE_BOT_COL_VOICE_NOTES, value: notes },
+        ]);
+        await verifyVoiceSafeReplacementReadback(sheets, row.rowNumber, plan.callAttemptNumber, plan.replacementAt);
+      } catch (error) {
+        logger.warn("Missed retry schedule could not be confirmed", {
+          rowNumber: row.rowNumber, error: error instanceof Error ? error.message : "Schedule verification failed",
+        });
+        continue;
+      } finally {
+        const released = await claimStore.release(lock.claim).catch(() => false);
+        if (!released) logger.error("Missed retry schedule could not release its shared claim", {
+          rowNumber: row.rowNumber, callStartRequestId: lock.requestId,
+        });
+      }
+    } else {
+      await writeCells(sheets, row.rowNumber, buildVoiceSafeReplacementWrites(plan.callAttemptNumber, plan.replacementAt, notes));
+      await verifyVoiceSafeReplacementReadback(sheets, row.rowNumber, plan.callAttemptNumber, plan.replacementAt);
+    }
     recovered += 1;
     logger.warn("Scheduled voice call had no start receipt; replacement safely scheduled", {
       rowNumber: row.rowNumber,
@@ -1054,7 +1090,7 @@ async function markScheduledNoStartRecoveryDetected(
     rowNumber: candidate.rowNumber,
     callAttemptNumber: candidate.callAttemptNumber,
     detectedAt: now.toISOString(),
-    candidateDueAt: candidate.dueAt.toISOString(),
+    candidateDueAt: (candidate.originalRetryDueAt ?? candidate.dueAt).toISOString(),
   });
   await writeCells(sheets, candidate.rowNumber, [
     {
